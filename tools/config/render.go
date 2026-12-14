@@ -85,7 +85,9 @@ func SettingsFromEnv(getenv func(string) string) (Settings, error) {
 	s.AuthToken = getenv("AUTH_TOKEN")
 	s.NodeMetricsPort = getenv("NODE_METRICS_PORT")
 	s.SignerPort = orDefault(getenv("STACKS_SIGNER_PORT"), "30000")
-	s.SignerMetricsPort = getenv("SIGNER_METRICS_PORT")
+	// Always set: Signer.toml has no metrics endpoint without it, and the signer's healthcheck,
+	// Prometheus and sbd ui read it (no longer in sample.env, which keeps only what users change)
+	s.SignerMetricsPort = orDefault(getenv("SIGNER_METRICS_PORT"), "9154")
 	s.CoreRPCHost = orDefault(getenv("STACKS_CORE_RPC_HOST"), "stacks-blockchain")
 	s.CoreRPCPort = orDefault(getenv("STACKS_CORE_RPC_PORT"), "20443")
 	s.CoreP2PPort = orDefault(getenv("STACKS_CORE_P2P_PORT"), "20444")

@@ -29,14 +29,11 @@ services:
       - TBTC_P2P_PORT
       - AUTH_TOKEN
       - NODE_METRICS_PORT
-      - STACKS_SIGNER_PORT
       - SIGNER_METRICS_PORT
       - SIGNER_PRIVATE_KEY
       - TESTNET_SIGNER_PRIVATE_KEY
-      - STACKS_CORE_RPC_HOST
       - STACKS_CORE_RPC_PORT
       - STACKS_CORE_P2P_PORT
-      - STACKS_CORE_EVENT_PORT
       - API_EVENT_ENDPOINT
       - API_OBSERVER_TIMEOUT_MS
       - MONITORING_CONTAINER_METRICS
@@ -122,21 +119,23 @@ services:
     ## STACKS_CHAIN_ID per network
     env_file:
       - ./conf/${NETWORK:-mainnet}/api.env
+    ## The wiring inside the stack is fixed here, not in .env (owner, 2026-12-14): changing it could only
+    ## break the stack. The ports stay settings, for clashes with other software on the host
     environment:
-      - NODE_ENV
-      - PG_HOST
-      - PG_PORT
+      - NODE_ENV=production
+      - PG_HOST=postgres
+      - PG_PORT=5432
       - PG_USER
       - PG_PASSWORD
       - PG_DATABASE
       - PG_SCHEMA
-      - STACKS_CORE_EVENT_PORT
-      - STACKS_CORE_EVENT_HOST
-      - STACKS_BLOCKCHAIN_API_PORT
-      - STACKS_BLOCKCHAIN_API_HOST
-      - STACKS_BLOCKCHAIN_API_DB
-      - STACKS_CORE_RPC_HOST
-      - STACKS_CORE_RPC_PORT
+      - STACKS_CORE_EVENT_PORT=3700
+      - STACKS_CORE_EVENT_HOST=0.0.0.0
+      - STACKS_BLOCKCHAIN_API_PORT=${STACKS_BLOCKCHAIN_API_PORT:-3999}
+      - STACKS_BLOCKCHAIN_API_HOST=0.0.0.0
+      - STACKS_BLOCKCHAIN_API_DB=pg
+      - STACKS_CORE_RPC_HOST=stacks-blockchain
+      - STACKS_CORE_RPC_PORT=${STACKS_CORE_RPC_PORT:-20443}
       - STACKS_API_ENABLE_FT_METADATA
       - STACKS_API_ENABLE_NFT_METADATA
       - STACKS_API_TOKEN_METADATA_ERROR_MODE
@@ -171,7 +170,7 @@ services:
       - ${STACKS_CORE_P2P_PORT:-20444}:${STACKS_CORE_P2P_PORT:-20444}
       - 127.0.0.1:${NODE_METRICS_PORT:-9153}:${NODE_METRICS_PORT:-9153}
     environment:
-      - RUST_BACKTRACE
+      - RUST_BACKTRACE=full
       - STACKS_LOG_DEBUG
       - STACKS_LOG_JSON
       - STACKS_EVENT_OBSERVER
@@ -322,8 +321,8 @@ services:
     profiles: [api]
     entrypoint: ["/usr/local/bin/seed", "build-indexes"]
     environment:
-      - PG_HOST
-      - PG_PORT
+      - PG_HOST=postgres
+      - PG_PORT=5432
       - PG_USER
       - PG_PASSWORD
       - PG_DATABASE
@@ -474,7 +473,7 @@ services:
     restart: on-failure
     profiles: [monitoring]
     environment:
-      - DATA_SOURCE_URI=${PG_HOST:-postgres}:${PG_PORT:-5432}/${PG_DATABASE:-postgres}?sslmode=disable
+      - DATA_SOURCE_URI=postgres:5432/${PG_DATABASE:-postgres}?sslmode=disable
       - DATA_SOURCE_USER=${PG_USER:-postgres}
       - DATA_SOURCE_PASS=${PG_PASSWORD:-postgres}
     ## Database-level metrics only: the per-table collectors were 2 200 series nothing used, queried
@@ -562,4 +561,4 @@ volumes:
 
 networks:
   default:
-    name: ${DOCKER_NETWORK:-stacks}
+    name: stacks

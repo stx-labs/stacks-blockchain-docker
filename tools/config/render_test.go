@@ -302,3 +302,21 @@ func TestMetricsBind(t *testing.T) {
 		t.Errorf("set: %v", got)
 	}
 }
+
+// The signer's metrics endpoint is always set: its healthcheck, Prometheus and sbd ui read it
+// (SIGNER_METRICS_PORT left sample.env, owner 2026-12-14)
+func TestSignerMetricsDefault(t *testing.T) {
+	kv := baseEnv("testnet", "node,api,signer")
+	delete(kv, "SIGNER_METRICS_PORT")
+	s, err := SettingsFromEnv(env(kv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := RenderSigner([]byte(""), nil, s, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), `metrics_endpoint = '0.0.0.0:9154'`) && !strings.Contains(string(out), `metrics_endpoint = "0.0.0.0:9154"`) {
+		t.Errorf("metrics_endpoint missing:\n%s", out)
+	}
+}
