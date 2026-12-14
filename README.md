@@ -10,14 +10,13 @@ Runs a Stacks blockchain node and the Stacks Blockchain API with Docker Compose.
 - monitoring with _Prometheus_ and _Grafana_
 
 You need **[Docker Compose 2.24.0 or newer](./docs/docker.md)**, and for mainnet **well over a terabyte**
-of disk, more each month as the chain grows ([requirements](./docs/requirements.md)). Starting from a
-snapshot checks your free space against the current snapshot's size first.
+of disk, with room to grow as the chain grows ([requirements](./docs/requirements.md)). Starting from a
+snapshot will check your free space against the current snapshot's size first.
 
 You can run it two ways, and switch at any time. Both use the same settings file, `.env`:
 
 - **Docker Compose** on its own. Everything works this way.
-- **`sbd`**, an optional helper. It runs the same Compose commands, and adds setup questions, checks
-  and a live dashboard. `sbd plan <command>` shows what a command would do.
+- **`sbd`**, an optional helper. It runs the same Compose commands, and adds setup questions, checks and a live dashboard.
 
 ## Quickstart
 
@@ -46,8 +45,7 @@ Or with `sbd`, which asks a few questions, writes `.env` and can download a snap
 **Choose the optional services** with `COMPOSE_PROFILES` in `.env`: add `signer` (it also needs
 `SIGNER_PRIVATE_KEY`), `proxy` or `monitoring` to `node,api`.
 
-**Use your own Bitcoin node** if you can (`BTC_HOST`, `BTC_P2P_PORT`). The default public one is shared
-by many nodes and often busy.
+**Use your own Bitcoin node** if you can (`BTC_HOST`, `BTC_P2P_PORT`). The default public one is shared by many nodes.
 
 ## Start from a snapshot
 
@@ -63,19 +61,20 @@ docker compose run --rm seed               # asks first if there's data to repla
 docker compose up -d
 ```
 
-With `sbd`, `sbd init` offers it during setup. Later, run `sbd stop && sbd seed && sbd start`
-(`sbd seed --dry-run` to check first).
+With `sbd`, `sbd init` offers it during setup.
+Later, run `sbd stop && sbd seed && sbd start` (`sbd seed --dry-run` to check first).
 
-It checks there's room first, and the download resumes if it's interrupted. Your old data is only
-replaced once the new data is ready.
+It checks there's room first, and the download resumes if it's interrupted. Old data is only replaced once the new data is ready.
 
-On mainnet, one API index takes many hours to build. Set
-`SEED_DEFER_INDEXES=nft_events_asset_identifier_index` to start the stack without waiting (`sbd init`
-does this for you); the index is then built in the background. More in [Usage](./docs/usage.md).
+### On mainnet, one API index takes many hours to build
+
+Set `SEED_DEFER_INDEXES=nft_events_asset_identifier_index` to start the stack without waiting (`sbd init` does this for you); the index is then built in the background.
+
+More in [Usage](./docs/usage.md).
 
 ## Accessing the services
 
-After a start, the node first downloads Bitcoin headers for a few minutes. Until then it doesn't answer.
+After a start, the node first downloads Bitcoin headers before opening the HTTP port.
 
 ```bash
 curl -sL localhost:20443/v2/info | jq     # the node
@@ -83,8 +82,11 @@ curl -sL localhost:3999/extended | jq     # the API
 curl -sL localhost/v2/info | jq           # through the proxy
 ```
 
-Only the node's P2P port is open to other machines. To share the API, add the `proxy` profile (HTTP on
-port 80; HTTPS with `PROXY_TLS=1`). See [Exposing services](./docs/usage.md#exposing-services).
+- Only the node's P2P port is open to other machines.
+- To share the API, add the `proxy` profile (HTTP on
+  port 80; HTTPS with `PROXY_TLS=1`).
+
+See [Exposing services](./docs/usage.md#exposing-services).
 
 ## Documentation
 
@@ -96,5 +98,4 @@ port 80; HTTPS with `PROXY_TLS=1`). See [Exposing services](./docs/usage.md#expo
 - [Monitoring](./docs/monitoring.md)
 - [Common issues](./docs/issues.md)
 
-`manage.sh` has been removed. [Usage](./docs/usage.md#from-managesh) shows what replaces each of its
-commands.
+`manage.sh` has been removed. [Usage](./docs/usage.md#from-managesh) shows what replaces each of its commands.

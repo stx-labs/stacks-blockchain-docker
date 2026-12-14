@@ -5,7 +5,7 @@ The image versions are set in `.env`: `STACKS_BLOCKCHAIN_VERSION`, `STACKS_SIGNE
 
 ## New versions
 
-The easiest way is to take the versions this repo was tested with:
+The easiest way is to take the versions in `sample.env`, which this repo was tested with:
 
 ```bash
 git pull
@@ -13,7 +13,9 @@ sbd plan update --all     # shows what changes
 sbd update --all          # sets the versions, pulls and restarts
 ```
 
-It keeps any version you've set newer, and doesn't touch `POSTGRES_VERSION`.
+It keeps any version you've set newer, and doesn't touch `POSTGRES_VERSION`. It doesn't apply a version
+you set yourself in `.env`: for that, use `sbd update <service>` ([One service](#one-service)), or
+`sbd pull && sbd restart` for everything.
 
 Without `sbd`, set the versions in `.env`, then:
 

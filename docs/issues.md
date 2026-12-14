@@ -37,12 +37,12 @@ change the port in `.env`.
 ## HTTPS works from outside, but not from your own network
 
 Your domain points at your public IP, and many routers don't route traffic from inside back to it. Test
-from outside (a phone off Wi-Fi). For use at home, point the name at the host's local address in your
+from outside (a phone on mobile data). For use at home, point the name at the host's local address in your
 local DNS, or turn on "NAT loopback" on the router.
 
 ## Containers won't start
 
-Docker sometimes gets stuck. Restart it and try again: `sudo systemctl restart docker`.
+Docker sometimes gets stuck. Restart it and try again, e.g. `sudo systemctl restart docker`.
 
 ## The API and the node are out of step
 
@@ -58,11 +58,6 @@ docker compose up -d
 ```
 
 To sync from scratch instead, run `docker compose run --rm reset` (or `sbd reset`) before starting.
-
-## "function bit_xor(integer) does not exist"
-
-The API's database is PostgreSQL 13, which the API no longer supports, and it's too old to upgrade in
-place. Start again from a snapshot, as above.
 
 ## BNS data
 

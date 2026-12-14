@@ -12,7 +12,8 @@ GRAFANA_ADMIN_PASSWORD=<a strong password>
 COMPOSE_PROFILES=node,api,monitoring
 ```
 
-Then `docker compose up -d` (or `sbd start --with monitoring`; `sbd init` sets the password for you).
+Then `docker compose up -d`, or `sbd start --with monitoring`, which also sets a password if there's none.
+Either works on a running stack: the node and the API keep running.
 
 | | Address | |
 |---|---|---|
@@ -20,7 +21,8 @@ Then `docker compose up -d` (or `sbd start --with monitoring`; `sbd init` sets t
 | Prometheus | http://127.0.0.1:9090 | targets and alerts |
 
 Both are only reachable from this host. From another machine, use an SSH tunnel:
-`ssh -L 3000:127.0.0.1:3000 <host>`.
+- `ssh -L 3000:127.0.0.1:3000 <host>`
+- then open Grafana at [http://127.0.0.1:3000](http://127.0.0.1:3000).
 
 ## Dashboards
 
@@ -77,7 +79,7 @@ alert is firing.
 Use `0` and `1`, not `true` and `false`.
 
 Mainnet and testnet keep separate metrics and Grafana settings, so a host that runs one and then the
-other shows each network's own history. `docker compose down -v` deletes them, for the network in
+other shows each network's own history. `docker compose down -v` deletes them for the network in
 `.env`.
 
 On Docker Desktop, the host figures describe Docker's virtual machine, not your computer.

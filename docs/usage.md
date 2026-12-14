@@ -8,13 +8,25 @@ services.
 dashboard, and `sbd plan <command>` prints what a command would do without running it. You can mix
 the two freely.
 
+### Getting `sbd`
+
+Build it from source:
+
+```bash
+./scripts/build-sbd.sh     # writes ./sbd
+sudo install -m 0755 sbd /usr/local/bin/sbd     # optional: put it on your PATH
+```
+
+It uses Go 1.27 or newer if you have it, and Docker otherwise.
+
 ## Commands
 
 | Task | Docker Compose | `sbd` |
 |---|---|---|
 | First setup | `cp sample.env .env`, then edit it | `sbd init` |
 | Start | `docker compose up -d` | `sbd start` |
-| Change network or services | edit `NETWORK` / `COMPOSE_PROFILES`, then `docker compose up -d` | `sbd start --network testnet --with signer` |
+| Add `proxy` or `monitoring`, also while running | add it to `COMPOSE_PROFILES`, then `docker compose up -d` | `sbd start --with monitoring` |
+| Change network, add the signer, or remove a service | edit `NETWORK`, `COMPOSE_PROFILES`, then `docker compose --profile '*' down` and `docker compose up -d` | `sbd restart --network testnet --with signer` |
 | Stop (node first) | `docker compose --profile '*' down` | `sbd stop` |
 | Restart | `docker compose --profile '*' down`, then `docker compose up -d` | `sbd restart` |
 | Status | `docker compose --profile '*' ps --all` | `sbd status` |
@@ -36,17 +48,6 @@ the two freely.
 
 Seed, reset, BNS and postgres upgrades need the stack stopped. They refuse to run otherwise, with or
 without `sbd`.
-
-### Getting `sbd`
-
-Build it from source:
-
-```bash
-./scripts/build-sbd.sh     # writes ./sbd
-sudo install -m 0755 sbd /usr/local/bin/sbd     # optional: put it on your PATH
-```
-
-It uses Go 1.27 or newer if you have it, and Docker otherwise.
 
 ## Services
 

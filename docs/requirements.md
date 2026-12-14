@@ -14,8 +14,8 @@ blocked.
 | CPUs | 2 | 2 | 4 or more |
 | Disk | tens of GB | over half a terabyte | well over a terabyte |
 
-The chain grows every month, so leave plenty of room to spare. Starting from a snapshot needs extra
-space while it runs, for the downloads, which are deleted afterwards. The seed checks the current
+The chain grows constantly, so leave plenty of room to spare. Starting from a snapshot needs extra
+space for its downloads while it runs; they're deleted afterwards. The seed checks the current
 snapshot's size against your free space before it starts: `docker compose run --rm seed --dry-run`
 shows the numbers and whether they fit.
 
@@ -24,7 +24,7 @@ and `SIGNER_DATA_DIR` for each part).
 
 ## Bitcoin node
 
-**Use your own Bitcoin node if you can**, and set `BTC_HOST` and `BTC_P2P_PORT` to it. 
+**Use your own Bitcoin node if you can**, and set `BTC_HOST` and `BTC_P2P_PORT` to it.
 The default, `bitcoin.mainnet.stacks.org`, is shared by many nodes and is often busy,
 which can make the first sync much slower.
 
@@ -48,7 +48,7 @@ To let other nodes connect in:
    sudo rm -f persistent-data/mainnet/stacks-blockchain/*/peer.sqlite*
    sbd start
    ```
-   On testnet, use `persistent-data/testnet/...`. 
+   On testnet, use `persistent-data/testnet/...`.
    **If you set `DATA_ROOT` or `STACKS_DATA_DIR`, use that path instead**
 
 Other nodes connecting in then show up under `inbound` in `curl -s localhost:20443/v2/neighbors`.
