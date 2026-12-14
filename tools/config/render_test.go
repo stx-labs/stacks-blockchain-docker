@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pelletier/go-toml/v2"
 )
@@ -318,5 +319,27 @@ func TestSignerMetricsDefault(t *testing.T) {
 	}
 	if !strings.Contains(string(out), `metrics_endpoint = '0.0.0.0:9154'`) && !strings.Contains(string(out), `metrics_endpoint = "0.0.0.0:9154"`) {
 		t.Errorf("metrics_endpoint missing:\n%s", out)
+	}
+}
+
+// Rendering the same content again leaves the file (and its time) alone
+func TestWriteAtomicUnchanged(t *testing.T) {
+	dest := filepath.Join(t.TempDir(), "Config.toml")
+	if err := writeAtomic(dest, []byte("a = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	os.Chtimes(dest, old, old)
+	if err := writeAtomic(dest, []byte("a = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(dest); !fi.ModTime().Equal(old) {
+		t.Errorf("unchanged content was rewritten: %v", fi.ModTime())
+	}
+	if err := writeAtomic(dest, []byte("a = 2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(dest); fi.ModTime().Equal(old) {
+		t.Error("changed content was not written")
 	}
 }

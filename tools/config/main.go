@@ -222,6 +222,13 @@ func moveLegacy(dest, overridesName string) error {
 // writeAtomic writes via a temp file and rename, owned like the directory it lands in, so the
 // files on the host belong to the repo owner rather than root.
 func writeAtomic(dest string, data []byte, mode os.FileMode) error {
+	// Unchanged content is left alone, so a file's time says when its content last changed: sbd ui
+	// compares the rendered Config.toml's with stacks-core's start (owner, 2026-12-14)
+	if old, err := os.ReadFile(dest); err == nil && bytes.Equal(old, data) {
+		if fi, err := os.Stat(dest); err == nil && fi.Mode().Perm() == mode.Perm() {
+			return nil
+		}
+	}
 	dir := filepath.Dir(dest)
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(dest)+".*")
 	if err != nil {

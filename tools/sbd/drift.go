@@ -45,7 +45,10 @@ func collectDrift(c *Ctx) driftMsg {
 		}
 	}
 	net := c.Value("NETWORK")
-	for _, f := range []string{"Config.toml.sample", "Config.deployment.toml", "Config.overrides.toml", "Signer.toml.sample", "Signer.overrides.toml"} {
+	// The rendered files too: the config job rewrites them only when their content changes, so a newer
+	// one is a config stacks-core hasn't loaded (e.g. re-rendered by an up that added a profile)
+	for _, f := range []string{"Config.toml.sample", "Config.deployment.toml", "Config.overrides.toml", "Signer.toml.sample",
+		"Signer.overrides.toml", "Config.toml", "Signer.toml"} {
 		if fi, err := os.Stat(filepath.Join(c.Dir, "conf", net, f)); err == nil && fi.ModTime().After(m.settingsAt) {
 			m.settingsAt = fi.ModTime()
 		}

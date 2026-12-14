@@ -98,7 +98,9 @@ func TestPlans(t *testing.T) {
 		{"up alias", sampleEnv, []string{"up"}, "docker compose up -d\n", 0},
 		{"start creates .env", "-", []string{"start"}, "cp sample.env .env\ndocker compose up -d\n", 0},
 		{"start testnet with monitoring", sampleEnv, []string{"start", "--network", "TESTNET", "--with", "monitoring"},
-			"edit .env: NETWORK=testnet\nedit .env: COMPOSE_PROFILES=node,api,monitoring\ndocker compose up -d\n", 0},
+			"edit .env: NETWORK=testnet\nedit .env: COMPOSE_PROFILES=node,api,monitoring\n" +
+				"# GRAFANA_ADMIN_PASSWORD is empty: generating one (read it with sbd env get GRAFANA_ADMIN_PASSWORD)\n" +
+				"edit .env: GRAFANA_ADMIN_PASSWORD=<hidden>\ndocker compose up -d\n", 0},
 		{"node and api always run", sampleEnv, []string{"start", "--without=api"}, "", 2},
 		{"start exact profiles", sampleEnv, []string{"start", "--profiles", "node,api,proxy"}, "edit .env: COMPOSE_PROFILES=node,api,proxy\ndocker compose up -d\n", 0},
 		{"exact profiles without api", sampleEnv, []string{"start", "--profiles", "node,proxy"}, "", 2},
@@ -183,8 +185,8 @@ func TestStartEditsEnvAndRefusesWhileRunning(t *testing.T) {
 	}
 	b, _ := os.ReadFile(filepath.Join(dir, ".env"))
 	want := strings.Replace(strings.Replace(sampleEnv, "NETWORK=mainnet", "NETWORK=testnet", 1), "COMPOSE_PROFILES=node,api", "COMPOSE_PROFILES=node,api,monitoring", 1)
-	if string(b) != want {
-		t.Errorf(".env after start:\n%s\nwant:\n%s", b, want)
+	if !strings.HasPrefix(string(b), want) || !regexp.MustCompile(`(?m)^GRAFANA_ADMIN_PASSWORD=[0-9a-f]{24}$`).Match(b) {
+		t.Errorf(".env after start (with a generated Grafana password):\n%s\nwant:\n%s", b, want)
 	}
 	if prev, _ := os.ReadFile(filepath.Join(dir, ".env.save")); string(prev) != sampleEnv {
 		t.Errorf(".env.save must hold .env as it was before the command:\n%s", prev)
@@ -566,5 +568,40 @@ func TestExportedLogClosedBeforeNextStep(t *testing.T) {
 	}
 	if d.err != nil || d.got != "the whole log line\n" {
 		t.Errorf("the next step read %q, %v", d.got, d.err)
+	}
+}
+
+// A running stack can gain proxy or monitoring without a restart; other changes still need one
+// (owner, 2026-12-14)
+func TestStartAddsToARunningStack(t *testing.T) {
+	dir := project(t, sampleEnv+"GRAFANA_ADMIN_PASSWORD=set\n")
+	for _, tc := range []struct {
+		args []string
+		code int
+		msg  string
+	}{
+		{[]string{"start", "--with", "monitoring"}, 0, ""},
+		{[]string{"start", "--with", "proxy,monitoring"}, 0, ""},
+		{[]string{"start", "--with", "signer"}, 1, "adding signer changes stacks-core's config, so it needs a restart: sbd restart --with signer"},
+		{[]string{"start", "--network", "testnet"}, 1, "already running on mainnet: sbd stop, then sbd start --network testnet"},
+		{[]string{"start"}, 1, "nothing to add"},
+	} {
+		os.WriteFile(filepath.Join(dir, ".env"), []byte(sampleEnv+"GRAFANA_ADMIN_PASSWORD=set\nSIGNER_PRIVATE_KEY="+strings.Repeat("ab", 32)+"\n"), 0o600)
+		d := &fakeDocker{ps: runningPS}
+		code, _, errOut := sbd(t, dir, d, tc.args...)
+		if code != tc.code || !strings.Contains(errOut, tc.msg) {
+			t.Errorf("%v: exit %d %q", tc.args, code, errOut)
+		}
+		if tc.code == 0 && (len(d.ran) != 1 || d.ran[0] != "compose up -d") {
+			t.Errorf("%v: ran %v (up -d only, nothing stopped)", tc.args, d.ran)
+		}
+		if tc.code != 0 && len(d.ran) != 0 {
+			t.Errorf("%v: refused but ran %v", tc.args, d.ran)
+		}
+	}
+	// Removing a profile needs a restart
+	os.WriteFile(filepath.Join(dir, ".env"), []byte(strings.Replace(sampleEnv, "COMPOSE_PROFILES=node,api", "COMPOSE_PROFILES=node,api,proxy", 1)), 0o600)
+	if code, _, errOut := sbd(t, dir, &fakeDocker{ps: runningPS}, "start", "--without", "proxy"); code != 1 || !strings.Contains(errOut, "to remove proxy, sbd restart") {
+		t.Errorf("remove: exit %d %q", code, errOut)
 	}
 }
