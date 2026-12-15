@@ -1,7 +1,6 @@
 # generic ignores
 *.backup
 *.debug
-#*.json
 *.save
 crash.log
 *.retry
@@ -24,23 +23,12 @@ Session.vim
 .vscode/
 
 *.secret
-*.save
-node_modules/
-stacks-node-follower/Config.toml
-configurations/*/Config.toml
-configurations/*/Signer.toml
-configurations/private-testnet/*.toml
 
 conf/*/Config.toml
 conf/*/Signer.toml
-conf/*/Config-with-bitcoin-flag.toml
-conf/*/bitcoin.conf
-conf/private-testnet/*.toml
-conf/private-testnet/*.conf
 
 .env
 persistent-data/
-packer/vars.json
 exported-logs/
 # config job: per-user overrides and hand-edited configs moved aside
 conf/*/*.overrides.toml
