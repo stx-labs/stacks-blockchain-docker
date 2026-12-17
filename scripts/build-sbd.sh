@@ -5,7 +5,7 @@
 #
 # Usage: ./scripts/build-sbd.sh [output path]
 #
-# The same flags as the release build (.github/workflows/release.yaml, tools/sbd/Dockerfile).
+# Releases publish no binaries (.github/workflows/release.yaml): building it here is how to get sbd.
 set -euo pipefail
 
 REPO="$(cd -- "$(dirname "${0}")/.." >/dev/null 2>&1 ; pwd -P)"
@@ -30,10 +30,19 @@ if go_ok; then
 	echo "build-sbd: building ${VERSION} with $(go env GOVERSION)"
 	(cd "${REPO}/tools/sbd" && CGO_ENABLED=0 go build -trimpath -ldflags="${LDFLAGS}" -o "${OUT}" .)
 elif command -v docker >/dev/null 2>&1; then
-	echo "build-sbd: building ${VERSION} in the golang:${GO_WANT} image (Go ${GO_WANT}+ isn't installed)"
+	# The golang image is Linux: build for this host's OS and CPU, or a Mac would get a Linux binary
+	case "$(uname -s)" in
+		Linux) goos=linux ;; Darwin) goos=darwin ;; FreeBSD) goos=freebsd ;;
+		*) echo "build-sbd: no Go, and $(uname -s) isn't a system the Docker build supports: install Go ${GO_WANT}+" >&2; exit 1 ;;
+	esac
+	case "$(uname -m)" in
+		x86_64 | amd64) goarch=amd64 ;; arm64 | aarch64) goarch=arm64 ;;
+		*) echo "build-sbd: no Go, and $(uname -m) isn't a CPU the Docker build supports: install Go ${GO_WANT}+" >&2; exit 1 ;;
+	esac
+	echo "build-sbd: building ${VERSION} for ${goos}/${goarch} in the golang:${GO_WANT} image (Go ${GO_WANT}+ isn't installed)"
 	tmp="$(mktemp -d)"
 	trap 'rm -rf "${tmp}"' EXIT
-	docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e CGO_ENABLED=0 \
+	docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e CGO_ENABLED=0 -e GOOS="${goos}" -e GOARCH="${goarch}" \
 		-v "${REPO}/tools/sbd":/src:ro -v "${tmp}":/out -w /src \
 		"golang:${GO_WANT}" go build -trimpath -ldflags="${LDFLAGS}" -o /out/sbd .
 	mv "${tmp}/sbd" "${OUT}"

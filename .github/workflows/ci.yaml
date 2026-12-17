@@ -1,4 +1,5 @@
-## Checks on every push and PR: lint, the compose configurations, the Go tools and a boot test.
+## Checks on every push and PR: lint, the compose configurations, the Go tools and a boot test. The
+## release workflow runs it on a v* tag too (workflow_call) before it creates the Release.
 ## Every script under .github/ci/ also runs locally; none of them touch the repo's .env, conf/ or persistent-data/.
 name: CI
 
@@ -7,6 +8,7 @@ on:
   push:
     branches: [master, chore/refactor, refactor-main]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
