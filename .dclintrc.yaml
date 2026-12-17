@@ -1,0 +1,12 @@
+# dclint (docker-compose-linter) settings for compose.yaml, run by .github/ci/lint.sh.
+# Off: the ordering rules (services and keys are grouped by function, not sorted), and
+# no-unbound-port-interfaces, which can't read ${..._BIND_ADDR}: .github/ci/compose-rules.sh checks
+# the rendered ports instead.
+rules:
+  service-keys-order: 0
+  services-alphabetical-order: 0
+  service-ports-alphabetical-order: 0
+  service-dependencies-alphabetical-order: 0
+  top-level-properties-order: 0
+  no-unbound-port-interfaces: 0
+  require-quotes-in-ports: [1, {quoteType: double}]

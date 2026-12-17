@@ -1,0 +1,6 @@
+# hadolint settings, run by .github/ci/lint.sh
+ignored:
+  ## Pinning apt/apk package versions breaks the build whenever the distribution drops an old one; the
+  ## base images are pinned instead
+  - DL3008
+  - DL3018

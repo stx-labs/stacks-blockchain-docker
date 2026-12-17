@@ -20,12 +20,18 @@ jobs:
     name: shellcheck + compose config
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+      - name: no download-and-run (curl into a shell, in any tracked file)
+        run: .github/ci/no-remote-exec.sh
       ## Error level only for now; the existing warnings are cleaned up in phase 1
       - name: shellcheck
         run: shellcheck -x -S error scripts/*.sh tools/*.sh .github/ci/*.sh
       - name: docker compose config (every network x profile x flag)
         run: .github/ci/compose-config.sh
+      - name: compose rules (ports, image versions, privileges, settings documented)
+        run: .github/ci/compose-rules.sh
+      - name: lint (dclint, yamllint, hadolint)
+        run: .github/ci/lint.sh
       - name: build the seed job image (runs its unit tests)
         run: docker build -q -f tools/seed/Dockerfile -t seed-ci .
       - name: sbd CLI (gofmt, vet, unit tests incl. plans documented in docs/usage.md)
@@ -40,7 +46,7 @@ jobs:
     name: check-config on rendered configs
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
       - name: render with the config job, validate with the pinned images
         run: .github/ci/check-config.sh mainnet testnet
 
@@ -56,7 +62,9 @@ jobs:
         include:
           - {network: testnet, profiles: "node,api"}
           - {network: mainnet, profiles: "node,api"}
+          - {network: testnet, profiles: "node,api,signer,proxy,monitoring"}
+          - {network: mainnet, profiles: "node,api,signer,proxy,monitoring"}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
       - name: docker compose up -d, hold 180s, docker compose --profile '*' down
         run: .github/ci/compose-boot.sh ${{ matrix.network }} ${{ matrix.profiles }} 180

@@ -28,6 +28,7 @@ cp "${WORK}/sample.env" "${WORK}/.env"
 	echo "COMPOSE_PROFILES=${PROFILES}"
 	echo "SIGNER_PRIVATE_KEY=${TEST_SIGNER_KEY}"
 	echo "TESTNET_SIGNER_PRIVATE_KEY=${TEST_SIGNER_KEY}"
+	echo "GRAFANA_ADMIN_PASSWORD=ci-boot-only"
 	# BOOT_ENV="KEY=value ..." adds settings, e.g. a faster BTC peer
 	for kv in ${BOOT_ENV:-}; do echo "${kv}"; done
 } >> "${WORK}/.env"

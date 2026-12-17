@@ -115,7 +115,7 @@ services:
     command: ["npm", "run", "start"]
     ## This host only by default; serve the API to other machines with the proxy profile
     ports:
-      - ${API_BIND_ADDR:-127.0.0.1}:${STACKS_BLOCKCHAIN_API_PORT:-3999}:${STACKS_BLOCKCHAIN_API_PORT:-3999}
+      - "${API_BIND_ADDR:-127.0.0.1}:${STACKS_BLOCKCHAIN_API_PORT:-3999}:${STACKS_BLOCKCHAIN_API_PORT:-3999}"
     ## STACKS_CHAIN_ID per network
     env_file:
       - ./conf/${NETWORK:-mainnet}/api.env
@@ -166,9 +166,9 @@ services:
     ## RPC: this host only by default (the API, and so the proxy, serve /v2/* too). P2P: public, for
     ## inbound peers. Metrics: this host only, always
     ports:
-      - ${RPC_BIND_ADDR:-127.0.0.1}:${STACKS_CORE_RPC_PORT:-20443}:${STACKS_CORE_RPC_PORT:-20443}
-      - ${STACKS_CORE_P2P_PORT:-20444}:${STACKS_CORE_P2P_PORT:-20444}
-      - 127.0.0.1:${NODE_METRICS_PORT:-9153}:${NODE_METRICS_PORT:-9153}
+      - "${RPC_BIND_ADDR:-127.0.0.1}:${STACKS_CORE_RPC_PORT:-20443}:${STACKS_CORE_RPC_PORT:-20443}"
+      - "${STACKS_CORE_P2P_PORT:-20444}:${STACKS_CORE_P2P_PORT:-20444}"
+      - "127.0.0.1:${NODE_METRICS_PORT:-9153}:${NODE_METRICS_PORT:-9153}"
     environment:
       - RUST_BACKTRACE=full
       - STACKS_LOG_DEBUG
@@ -211,7 +211,7 @@ services:
     profiles: [signer]
     command: ["/bin/stacks-signer", "run", "--config", "/src/stacks-signer/Signer.toml"]
     ports:
-      - 127.0.0.1:${SIGNER_METRICS_PORT:-9154}:${SIGNER_METRICS_PORT:-9154}
+      - "127.0.0.1:${SIGNER_METRICS_PORT:-9154}:${SIGNER_METRICS_PORT:-9154}"
     volumes:
       - ./conf/${NETWORK:-mainnet}:/src/stacks-signer:ro
       - ${SIGNER_DATA_DIR:-${DATA_ROOT:-./persistent-data}/${NETWORK:-mainnet}/stacks-signer}:/root/stacks-signer/data
@@ -236,8 +236,8 @@ services:
     restart: on-failure
     profiles: [proxy]
     ports:
-      - ${PROXY_BIND_ADDR:-0.0.0.0}:${PROXY_HTTP_PORT:-80}:80
-      - ${PROXY_BIND_ADDR:-0.0.0.0}:${PROXY_HTTPS_PORT:-443}:443
+      - "${PROXY_BIND_ADDR:-0.0.0.0}:${PROXY_HTTP_PORT:-80}:80"
+      - "${PROXY_BIND_ADDR:-0.0.0.0}:${PROXY_HTTPS_PORT:-443}:443"
     volumes:
       - ./conf/proxy/Caddyfile:/etc/caddy/Caddyfile:ro
       - proxy-data:/data
@@ -265,7 +265,7 @@ services:
     deploy:
       replicas: ${POSTGRES_LOCAL:-0}
     ports:
-      - 127.0.0.1:${POSTGRES_LOCAL_PORT:-5432}:5432
+      - "127.0.0.1:${POSTGRES_LOCAL_PORT:-5432}:5432"
     command: ["nginx", "-c", "/etc/nginx/postgres-local.conf", "-g", "daemon off;"]
     volumes:
       - ./conf/nginx/postgres-local.conf:/etc/nginx/postgres-local.conf:ro
@@ -403,7 +403,7 @@ services:
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-30d}
     ports:
-      - 127.0.0.1:${PROMETHEUS_PORT:-9090}:9090
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
     volumes:
       - ./conf/monitoring:/etc/prometheus:ro
       - prometheus-data:/prometheus
@@ -503,7 +503,7 @@ services:
     deploy:
       replicas: ${MONITORING_GRAFANA:-1}
     ports:
-      - 127.0.0.1:${GRAFANA_PORT:-3000}:3000
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
     environment:
       - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-}
       - GF_USERS_ALLOW_SIGN_UP=false
