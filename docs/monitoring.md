@@ -61,7 +61,7 @@ To get alerts by webhook or email, set:
 ```bash
 MONITORING_ALERTS=1
 GRAFANA_ALERT_WEBHOOK_URL=https://ntfy.sh/<topic>    # any webhook: ntfy, chat bridges, incident tools
-GRAFANA_ALERT_EMAIL=ops@example.org                  # also needs GRAFANA_SMTP_HOST, _USER, _PASSWORD, _FROM
+GRAFANA_ALERT_EMAIL=ops@example.org                  # also needs GRAFANA_SMTP_HOST, GRAFANA_SMTP_USER, GRAFANA_SMTP_PASSWORD, GRAFANA_SMTP_FROM
 ```
 
 It needs at least one of the two, or the stack won't start. Notifications repeat every 4 hours while an
@@ -75,6 +75,13 @@ alert is firing.
 | `MONITORING_CONTAINER_METRICS` | `1` | `0` turns off per-container metrics (cAdvisor needs privileged mode) |
 | `PROMETHEUS_RETENTION` | `30d` | how long data is kept |
 | `PROMETHEUS_APP_SCRAPE_INTERVAL` | `15s` | how often the node, API and signer are read |
+| `GRAFANA_PORT` | `3000` | Grafana's port on this host |
+| `PROMETHEUS_PORT` | `9090` | Prometheus's port on this host |
+| `PROMETHEUS_VERSION` | the version in `sample.env` | Prometheus's image version |
+| `GRAFANA_VERSION` | the version in `sample.env` | Grafana's image version |
+| `CADVISOR_VERSION` | the version in `sample.env` | cAdvisor's image version (per-container metrics) |
+| `NODE_EXPORTER_VERSION` | the version in `sample.env` | node-exporter's image version (host metrics) |
+| `POSTGRES_EXPORTER_VERSION` | the version in `sample.env` | postgres-exporter's image version |
 
 Use `0` and `1`, not `true` and `false`.
 

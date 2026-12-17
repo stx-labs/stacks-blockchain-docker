@@ -6,8 +6,9 @@
 #   tools/check-versions.sh     exit 1 when a newer release has its image published, 0 otherwise
 #
 # Read-only: release tags come from `git ls-remote`, images from `docker manifest inspect`; nothing
-# here needs a token, writes to the repo, pushes or opens PRs. Bump the pins by hand (sample.env,
-# then tools/sync-upstream-conf.sh <tag's commit> for the templates), test, commit, PR.
+# here needs a token, writes to the repo, pushes or opens PRs. Bump the pins by hand (sample.env and
+# the same defaults in compose.yaml, which CI checks match, then tools/sync-upstream-conf.sh <tag's
+# commit> for the templates), test, commit, PR.
 set -euo pipefail
 
 REPO="$(cd -- "$(dirname "${0}")/.." >/dev/null 2>&1 ; pwd -P)"
@@ -48,6 +49,6 @@ check stacks-blockchain-api STACKS_BLOCKCHAIN_API_VERSION "${api_latest}" hirosy
 
 if [ "${behind}" = 1 ]; then
 	echo "Newer releases are out. Read their release notes (hard forks need the new version before activation),"
-	echo "then bump sample.env, sync the templates (tools/sync-upstream-conf.sh), test and open a PR."
+	echo "then bump sample.env and compose.yaml's defaults, sync the templates (tools/sync-upstream-conf.sh), test and open a PR."
 	exit 1
 fi

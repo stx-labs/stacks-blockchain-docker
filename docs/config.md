@@ -79,6 +79,8 @@ The templates come from stacks-core's own samples (`conf/upstream/`). Update the
 | `STACKS_BLOCKCHAIN_VERSION` | stacks-core image version. To change it: `sbd update stacks-blockchain --version <version>` | the version in `sample.env` |
 | `STACKS_SIGNER_VERSION` | stacks-signer image version. Keep it on stacks-core's version, updating stacks-core first: `sbd update stacks-signer --version <version>` | the version in `sample.env` |
 | `STACKS_BLOCKCHAIN_API_VERSION` | stacks-blockchain-api image version. To change it: `sbd update stacks-blockchain-api --version <version>` | the version in `sample.env` |
+| `CADDY_VERSION` | The proxy's image version (Caddy) | the version in `sample.env` |
+| `NGINX_VERSION` | The image version for `POSTGRES_LOCAL` (nginx) | the version in `sample.env` |
 | `POSTGRES_VERSION` | The postgres major. Raising it needs a database upgrade ([details](./usage.md#upgrade-postgres-to-a-new-major)) | `17` |
 | `STACKS_LOG_DEBUG` | Verbose node logs | `0` |
 | `STACKS_LOG_JSON` | JSON node logs | `0` |

@@ -55,7 +55,7 @@ services:
 
   ## Validates the rendered config with the pinned node before the node starts (catches an outdated template the node would reject)
   config-check:
-    image: ghcr.io/stacks-network/stacks-core:${STACKS_BLOCKCHAIN_VERSION:-latest}
+    image: ghcr.io/stacks-network/stacks-core:${STACKS_BLOCKCHAIN_VERSION:-4.1.0}
     restart: "no"
     profiles: [node]
     entrypoint: ["/bin/stacks-node", "check-config", "--config", "/src/stacks-blockchain/Config.toml"]
@@ -66,7 +66,7 @@ services:
         condition: service_completed_successfully
 
   signer-config-check:
-    image: ghcr.io/stacks-network/stacks-signer:${STACKS_SIGNER_VERSION:-latest}
+    image: ghcr.io/stacks-network/stacks-signer:${STACKS_SIGNER_VERSION:-4.1.0}
     restart: "no"
     profiles: [signer]
     entrypoint: ["/bin/stacks-signer", "check-config", "--config", "/src/stacks-signer/Signer.toml"]
@@ -108,7 +108,7 @@ services:
       start_period: 60s
 
   stacks-blockchain-api:
-    image: hirosystems/stacks-blockchain-api:${STACKS_BLOCKCHAIN_API_VERSION:-latest}
+    image: hirosystems/stacks-blockchain-api:${STACKS_BLOCKCHAIN_API_VERSION:-9.10.2}
     container_name: stacks-blockchain-api
     restart: always
     profiles: [api]
@@ -156,7 +156,7 @@ services:
         condition: service_healthy
 
   stacks-blockchain:
-    image: ghcr.io/stacks-network/stacks-core:${STACKS_BLOCKCHAIN_VERSION:-latest}
+    image: ghcr.io/stacks-network/stacks-core:${STACKS_BLOCKCHAIN_VERSION:-4.1.0}
     container_name: stacks-blockchain
     restart: on-failure
     profiles: [node]
@@ -205,7 +205,7 @@ services:
         required: false
 
   stacks-signer:
-    image: ghcr.io/stacks-network/stacks-signer:${STACKS_SIGNER_VERSION:-latest}
+    image: ghcr.io/stacks-network/stacks-signer:${STACKS_SIGNER_VERSION:-4.1.0}
     container_name: stacks-signer
     restart: on-failure
     profiles: [signer]
@@ -375,7 +375,7 @@ services:
 
   ## Legacy BNS v1 data for a genesis sync with BNS_IMPORT_DIR set: docker compose --profile bns up
   bns:
-    image: bash
+    image: bash:5.3.20
     container_name: bns_data
     restart: "no"
     profiles: [bns]
