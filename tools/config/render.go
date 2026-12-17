@@ -20,9 +20,6 @@ type Settings struct {
 	Network              string
 	Profiles             map[string]bool
 	BTCHost              string
-	BTCRPCUser           string
-	BTCRPCPass           string
-	BTCRPCPort           string
 	BTCP2PPort           string
 	AuthToken            string
 	NodeMetricsPort      string
@@ -72,7 +69,7 @@ func SettingsFromEnv(getenv func(string) string) (Settings, error) {
 			s.Profiles[p] = true
 		}
 	}
-	// The node and the API always run (owner, 2026-11-06, Q19 revised); sbd refuses the same
+	// The node and the API always run (owner, 2026-11-06); sbd refuses the same
 	if !s.Profiles["node"] || !s.Profiles["api"] {
 		return s, fmt.Errorf("COMPOSE_PROFILES=%q must include node and api (they always run); add any of signer, proxy, monitoring", getenv("COMPOSE_PROFILES"))
 	}
@@ -83,15 +80,14 @@ func SettingsFromEnv(getenv func(string) string) (Settings, error) {
 		btc, key = "TBTC_", "TESTNET_SIGNER_PRIVATE_KEY"
 	}
 	s.BTCHost = getenv(btc + "HOST")
-	s.BTCRPCUser = getenv(btc + "RPC_USER")
-	s.BTCRPCPass = getenv(btc + "RPC_PASS")
-	s.BTCRPCPort = getenv(btc + "RPC_PORT")
 	s.BTCP2PPort = getenv(btc + "P2P_PORT")
 	s.SignerKey = strings.TrimSpace(getenv(key))
 	s.AuthToken = getenv("AUTH_TOKEN")
 	s.NodeMetricsPort = getenv("NODE_METRICS_PORT")
 	s.SignerPort = orDefault(getenv("STACKS_SIGNER_PORT"), "30000")
-	s.SignerMetricsPort = getenv("SIGNER_METRICS_PORT")
+	// Always set: Signer.toml has no metrics endpoint without it, and the signer's healthcheck,
+	// Prometheus and sbd ui read it (no longer in sample.env, which keeps only what users change)
+	s.SignerMetricsPort = orDefault(getenv("SIGNER_METRICS_PORT"), "9154")
 	s.CoreRPCHost = orDefault(getenv("STACKS_CORE_RPC_HOST"), "stacks-blockchain")
 	s.CoreRPCPort = orDefault(getenv("STACKS_CORE_RPC_PORT"), "20443")
 	s.CoreP2PPort = orDefault(getenv("STACKS_CORE_P2P_PORT"), "20444")
@@ -139,7 +135,7 @@ func SettingsFromEnv(getenv func(string) string) (Settings, error) {
 	}
 
 	for name, v := range map[string]string{
-		btc + "RPC_PORT": s.BTCRPCPort, btc + "P2P_PORT": s.BTCP2PPort, "NODE_METRICS_PORT": s.NodeMetricsPort,
+		btc + "P2P_PORT": s.BTCP2PPort, "NODE_METRICS_PORT": s.NodeMetricsPort,
 		"STACKS_SIGNER_PORT": s.SignerPort, "SIGNER_METRICS_PORT": s.SignerMetricsPort,
 		"STACKS_CORE_RPC_PORT": s.CoreRPCPort, "STACKS_CORE_P2P_PORT": s.CoreP2PPort, "API_OBSERVER_TIMEOUT_MS": s.APIObserverTimeoutMS,
 		"STACKS_BLOCKCHAIN_API_PORT": s.APIPort,
@@ -160,8 +156,10 @@ func checkP2PAddress(a string) error {
 	}
 	host, port, err := net.SplitHostPort(a)
 	p, perr := strconv.ParseUint(port, 10, 16)
-	if err != nil || perr != nil || p == 0 || host == "" || strings.Contains(host, "/") {
-		return fmt.Errorf("STACKS_P2P_ADDRESS must be host:port, e.g. 203.0.113.7:20444 or node.example.com:20444, got %q", a)
+	// An IP or a DNS name: sample.env's example is a placeholder (<your public IP>), refused here
+	ok := net.ParseIP(host) != nil || domainRe.MatchString(strings.ToLower(host))
+	if err != nil || perr != nil || p == 0 || !ok {
+		return fmt.Errorf("STACKS_P2P_ADDRESS must be host:port with your public IP or a DNS name, e.g. node.example.com:20444, got %q", a)
 	}
 	if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
 		return fmt.Errorf("STACKS_P2P_ADDRESS=%q: peers can't reach %s; use this node's public address, or leave it empty behind NAT", a, host)
@@ -170,7 +168,7 @@ func checkP2PAddress(a string) error {
 }
 
 // Observers returns the [[events_observer]] entries for the enabled profiles, so the node never
-// blocks on an observer that isn't running (D46, #153).
+// blocks on an observer that isn't running (upstream issue #153).
 func (s Settings) Observers() []any {
 	var obs []any
 	if s.Profiles["api"] {
@@ -199,19 +197,19 @@ func RenderNode(tmpl, overrides []byte, s Settings, source string) ([]byte, erro
 	node, burn, conn := table(m, "node"), table(m, "burnchain"), table(m, "connection_options")
 
 	setString(burn, "peer_host", s.BTCHost)
-	if err := setInt(burn, "rpc_port", s.BTCRPCPort); err != nil {
-		return nil, err
-	}
+	// burnchain.rpc_port stays the template's (owner, 2026-12-10): a follower doesn't use Bitcoin's RPC,
+	// so .env no longer sets it (BTC_RPC_PORT was dropped; an old .env's value is ignored)
 	if err := setInt(burn, "peer_port", s.BTCP2PPort); err != nil {
 		return nil, err
 	}
-	// A follower needs no bitcoind RPC credentials (refactor/15 P1): drop the keys when unset
-	setOrDelete(burn, "username", s.BTCRPCUser)
-	setOrDelete(burn, "password", s.BTCRPCPass)
+	// A follower needs no bitcoind RPC credentials, and this repo doesn't run miners
+	// (owner, 2026-11-29): a miner puts burnchain.username/password in Config.overrides.toml
+	delete(burn, "username")
+	delete(burn, "password")
 	setString(conn, "auth_token", s.AuthToken)
-	if s.NodeMetricsPort != "" {
-		node["prometheus_bind"] = "0.0.0.0:" + s.NodeMetricsPort
-	}
+	// Always: stacks-core 4.1.0's samples bind metrics to 127.0.0.1, which inside the container only the
+	// node itself can reach (Prometheus and the published port can't)
+	node["prometheus_bind"] = "0.0.0.0:" + orDefault(s.NodeMetricsPort, "9153")
 	node["stacker"] = s.Profiles["signer"]
 	// compose publishes these ports and the API and signer call the RPC port: the node must listen on them
 	node["rpc_bind"] = "0.0.0.0:" + s.CoreRPCPort

@@ -5,9 +5,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Ctx is what a command sees: the project, its .env (nil when there is none yet; sample.env then
@@ -51,7 +54,7 @@ type Command struct {
 	Run func(c *Ctx, args []string) (int, error)
 }
 
-// usageError exits 2 (refactor/11 Q1); everything else that fails exits 1.
+// usageError exits 2; everything else that fails exits 1.
 type usageError struct{ msg string }
 
 func (e usageError) Error() string { return e.msg }
@@ -119,7 +122,7 @@ type listFlag []string
 func (l *listFlag) String() string     { return strings.Join(*l, ",") }
 func (l *listFlag) Set(v string) error { *l = append(*l, List(v)...); return nil }
 
-// refuseIfRunning is the CLI's friendly form of the guard the jobs carry themselves (refactor/14 R5).
+// refuseIfRunning is the CLI's friendly form of the guard the jobs carry themselves.
 func refuseIfRunning(what string) func(c *Ctx, args []string) error {
 	return func(c *Ctx, _ []string) error {
 		up, err := running(c.Docker)
@@ -143,8 +146,9 @@ func names(cs []Container) string {
 	return strings.Join(n, ", ")
 }
 
-// startPlan selects the network and services (persisted in .env, refactor/14 R2) and starts them.
-func startPlan(c *Ctx, args []string) (Plan, error) {
+// startPlan selects the network and services (persisted in .env) and starts them.
+// startSelection is the network and profiles a start asks for: .env's, changed by the options.
+func startSelection(c *Ctx, args []string) (string, []string, error) {
 	fs := flag.NewFlagSet("start", flag.ContinueOnError)
 	network := fs.String("network", "", "")
 	var with, without, profiles listFlag
@@ -153,24 +157,19 @@ func startPlan(c *Ctx, args []string) (Plan, error) {
 	fs.Var(&profiles, "profiles", "")
 	pos, err := parseFlags(fs, args)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	if len(pos) > 0 {
-		return nil, usagef("start: unexpected argument %q", pos[0])
-	}
-	var p Plan
-	if c.Env == nil {
-		p = append(p, Step{CreateEnv: true})
+		return "", nil, usagef("start: unexpected argument %q", pos[0])
 	}
 	net := c.Value("NETWORK")
 	if *network != "" {
 		net = strings.ToLower(*network)
 	}
 	if err := checkNetwork(net); err != nil {
-		return nil, err
+		return "", nil, err
 	}
-	current := c.Value("COMPOSE_PROFILES")
-	sel := List(current)
+	sel := List(c.Value("COMPOSE_PROFILES"))
 	if len(profiles) > 0 {
 		sel = profiles
 	}
@@ -181,8 +180,21 @@ func startPlan(c *Ctx, args []string) (Plan, error) {
 	}
 	sel = slices.DeleteFunc(sel, func(s string) bool { return slices.Contains(without, s) })
 	if err := checkProfiles(sel); err != nil {
+		return "", nil, err
+	}
+	return net, sel, nil
+}
+
+func startPlan(c *Ctx, args []string) (Plan, error) {
+	net, sel, err := startSelection(c, args)
+	if err != nil {
 		return nil, err
 	}
+	var p Plan
+	if c.Env == nil {
+		p = append(p, Step{CreateEnv: true})
+	}
+	current := c.Value("COMPOSE_PROFILES")
 	if slices.Contains(sel, "signer") {
 		key := signerKeyVar(net)
 		if strings.TrimSpace(c.Value(key)) == "" {
@@ -195,7 +207,57 @@ func startPlan(c *Ctx, args []string) (Plan, error) {
 	if joined := strings.Join(sel, ","); joined != current {
 		p = append(p, Step{SetKey: "COMPOSE_PROFILES", SetValue: joined})
 	}
+	// Grafana won't start without a password; sbd init generates one only when monitoring is chosen
+	// there (owner, 2026-12-14: monitoring added later)
+	if slices.Contains(sel, "monitoring") && strings.TrimSpace(c.Value("GRAFANA_ADMIN_PASSWORD")) == "" {
+		p = append(p, Step{Note: "GRAFANA_ADMIN_PASSWORD is empty: generating one (read it with sbd env get GRAFANA_ADMIN_PASSWORD)"},
+			Step{SetKey: "GRAFANA_ADMIN_PASSWORD", SetValue: randomHex(12)})
+	}
 	return append(p, compose("up", "-d")), nil
+}
+
+// addLive are the profiles that can join a running stack: their services are new and stacks-core's
+// config doesn't change. The signer does change it (stacker = true, its observer), so it needs a
+// restart; so do a removed profile and another network.
+var addLive = []string{"proxy", "monitoring"}
+
+// startGuard lets sbd start add proxy or monitoring to a running stack (owner, 2026-12-14): `up -d`
+// starts the new services and leaves the rest running. Anything else on a running stack is refused.
+func startGuard(c *Ctx, args []string) error {
+	up, err := running(c.Docker)
+	if err != nil || len(up) == 0 {
+		return err
+	}
+	net, sel, err := startSelection(c, args)
+	if err != nil {
+		return nil // the plan reports it
+	}
+	current := List(c.Value("COMPOSE_PROFILES"))
+	var added, removed []string
+	for _, p := range sel {
+		if !slices.Contains(current, p) {
+			added = append(added, p)
+		}
+	}
+	for _, p := range current {
+		if !slices.Contains(sel, p) {
+			removed = append(removed, p)
+		}
+	}
+	switch {
+	case net != c.Value("NETWORK"):
+		return fmt.Errorf("already running on %s: sbd stop, then sbd start --network %s", c.Value("NETWORK"), net)
+	case len(removed) > 0:
+		return fmt.Errorf("already running (%s): to remove %s, sbd restart with the new options", names(up), strings.Join(removed, ", "))
+	case len(added) == 0:
+		return fmt.Errorf("already running (%s): nothing to add", names(up))
+	}
+	for _, p := range added {
+		if !slices.Contains(addLive, p) {
+			return fmt.Errorf("adding %s changes stacks-core's config, so it needs a restart: sbd restart --with %s", p, strings.Join(added, ","))
+		}
+	}
+	return nil
 }
 
 // stopStep stops every service, also ones dropped from COMPOSE_PROFILES since they started. No -t:
@@ -240,32 +302,67 @@ func logsPlan(c *Ctx, args []string) (Plan, error) {
 	return Plan{compose(append(a, services...)...)}, nil
 }
 
-// logsExportPlan writes each container's full log to exported-logs/<container>.log (refactor/11
-// §A.17). It lists the containers, so unlike the other plans it reads docker state.
+// serviceAliases are the short names commands accept for the main services.
+var serviceAliases = map[string]string{
+	"node": "stacks-blockchain", "api": "stacks-blockchain-api", "signer": "stacks-signer", "proxy": "proxy", "postgres": "postgres",
+}
+
+// now is the clock plans read (tests fix it).
+var now = time.Now
+
+// logsExportPlan writes containers' full logs, gzipped, to exported-logs/<UTC time>/<container>.log.gz
+// (or --dir), then lists them: every container, or the services named (owner, 2026-11-16). It lists
+// the containers, so unlike the other plans it reads docker state.
 func logsExportPlan(c *Ctx, args []string) (Plan, error) {
-	if len(args) > 0 {
-		return nil, usagef("logs export: unexpected argument %q", args[0])
+	fs := flag.NewFlagSet("logs export", flag.ContinueOnError)
+	dir := fs.String("dir", "", "")
+	since := fs.String("since", "", "")
+	names, err := parseFlags(fs, args)
+	if err != nil {
+		return nil, err
 	}
 	cs, err := containers(c.Docker)
 	if err != nil {
 		return nil, err
 	}
 	sort.Slice(cs, func(i, j int) bool { return cs[i].Name < cs[j].Name })
+	have := map[string]bool{}
+	for _, ct := range cs {
+		have[ct.Service] = true
+	}
+	want := map[string]bool{}
+	for _, n := range names {
+		svc := n
+		if a, ok := serviceAliases[n]; ok {
+			svc = a
+		}
+		if !have[svc] {
+			return nil, usagef("logs export: no %q container (the project has: %s)", n, strings.Join(slices.Sorted(maps.Keys(have)), ", "))
+		}
+		want[svc] = true
+	}
+	if *dir == "" {
+		*dir = filepath.Join("exported-logs", now().UTC().Format("20060102T150405Z"))
+	}
 	var p Plan
 	seen := map[string]bool{}
 	for _, ct := range cs {
-		if seen[ct.Service] {
+		if seen[ct.Service] || (len(want) > 0 && !want[ct.Service]) {
 			continue
 		}
 		seen[ct.Service] = true
-		s := compose("--profile", "*", "logs", "--no-color", "--timestamps", ct.Service)
-		s.Stdout = "exported-logs/" + ct.Name + ".log"
+		a := []string{"--profile", "*", "logs", "--no-color", "--no-log-prefix", "--timestamps"}
+		if *since != "" {
+			a = append(a, "--since", *since)
+		}
+		s := compose(append(a, ct.Service)...)
+		s.Stdout, s.Gzip = filepath.Join(*dir, ct.Name+".log.gz"), true
 		p = append(p, s)
 	}
 	if len(p) == 0 {
 		return nil, errors.New("logs export: the project has no containers")
 	}
-	return p, nil
+	return append(p, Step{List: *dir}), nil
 }
 
 func configPlan(c *Ctx, args []string) (Plan, error) {
@@ -334,16 +431,7 @@ func envSetPlan(c *Ctx, args []string) (Plan, error) {
 var Commands = []*Command{
 	{Name: "start", Aliases: []string{"up"}, Usage: "start [--network mainnet|testnet] [--with svc,...] [--without svc,...] [--profiles svc,...]",
 		Help: "Start the services in COMPOSE_PROFILES (the options update NETWORK/COMPOSE_PROFILES in .env first)",
-		Plan: startPlan, Guard: func(c *Ctx, _ []string) error {
-			up, err := running(c.Docker)
-			if err != nil {
-				return err
-			}
-			if len(up) > 0 {
-				return fmt.Errorf("already running (%s). To change networks or services: sbd stop, then sbd start with the new options", names(up))
-			}
-			return nil
-		}},
+		Plan: startPlan, Guard: startGuard},
 	{Name: "stop", Aliases: []string{"down"}, Usage: "stop", Help: "Stop everything gracefully (node first, up to STACKS_SHUTDOWN_TIMEOUT)",
 		Plan: noArgs("stop", Plan{stopStep})},
 	{Name: "restart", Usage: "restart [start options]", Help: "Stop, then start (accepts the start options)",
@@ -355,8 +443,8 @@ var Commands = []*Command{
 			return append(Plan{stopStep}, p...), nil
 		}},
 	{Name: "status", Usage: "status [--json]", Help: "Show the containers; exit 0 if running, 1 if not", Run: statusRun},
-	{Name: "logs", Aliases: []string{"log"}, Usage: "logs [service...] [--tail N] [--no-follow] | logs export",
-		Help: "Follow the logs, or write every container's log to exported-logs/", Plan: logsPlan},
+	{Name: "logs", Aliases: []string{"log"}, Usage: "logs [service...] [--tail N] [--no-follow] | logs export [service...] [--since 24h] [--dir DIR]",
+		Help: "Follow the logs, or export them gzipped to exported-logs/<time>/ (all containers, or those named)", Plan: logsPlan},
 	{Name: "pull", Aliases: []string{"upgrade"}, Usage: "pull", Help: "Pull the images pinned in .env (then sbd restart to use them)",
 		Plan: noArgs("pull", Plan{compose("pull", "--ignore-buildable")})},
 	{Name: "seed", Usage: "seed [seed job options, e.g. --dry-run, --chainstate F --pgdump F]",

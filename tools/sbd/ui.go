@@ -21,7 +21,7 @@ import (
 	"golang.org/x/term"
 )
 
-// `sbd ui` is the live dashboard (refactor/13 §2, T6–T8). It reads the stack and runs the routine
+// `sbd ui` is the live dashboard. It reads the stack and runs the routine
 // actions as the CLI itself (`sbd start` etc.), so the two can never disagree; everything destructive
 // stays CLI-only. Quitting leaves the stack running.
 
@@ -30,10 +30,13 @@ func init() {
 }
 
 const (
+	blockBucket  = 30  // 2.5 min at the 5 s poll: one bar of the HOST graphs
+	graphWidth   = 24  // bars: the last hour ((histLen-1) / blockBucket)
 	signerWindow = 120 // 10 min at the 5 s poll
 	logKeep      = 500
-	histLen      = 720 // 1 h at the 5 s chain poll
+	histLen      = 721 // 1 h at the 5 s chain poll, plus one: 24 bars of block counts need 720 intervals
 	pollTime     = 5 * time.Second
+	peersPoll    = 30 * time.Second // /v2/neighbors: peer counts change slowly
 )
 
 func uiRun(c *Ctx, args []string) (int, error) {
@@ -110,6 +113,9 @@ func uiRun(c *Ctx, args []string) (int, error) {
 		}),
 	}
 	go poll(p, c, refresh, done)
+	if c.Value(releasesKey) == "1" {
+		go checkReleases(p, done)
+	}
 	_, err = p.Run()
 	close(done)
 	m.logs.stop()
@@ -151,14 +157,53 @@ func poll(p *tea.Program, c *Ctx, refresh <-chan struct{}, done <-chan struct{})
 	signerPort := portSetting(c, "SIGNER_METRICS_PORT", 9154)
 	withSigner := slices.Contains(List(c.Value("COMPOSE_PROFILES")), "signer")
 	signers := map[int64]int{}
+	synced := false // from the previous poll: PoX is asked for only then (fetchChain)
+	// The last peers and PoX, kept between the polls that don't ask for them (chainOpts)
+	var lastPeers time.Time
+	var peersIn, peersOut, poxSigners int
+	var pox *poxInfo
+	var asked poxAsked
 	t := time.NewTicker(pollTime)
 	defer t.Stop()
-	for full := true; ; {
+	for full, polls := true, 0; ; {
 		svcs, err := collectServices(c.Docker)
 		p.Send(svcMsg{svcs, err})
+		// The checkout vs what runs, every 5 minutes: it changes on a pull or an edit, and the dry run
+		// builds the local job images (from cache) each time
+		if full && polls%60 == 0 {
+			p.Send(collectDrift(c))
+		}
 		if full {
+			polls++
+			opts := chainOpts{Pox: synced, PoxBurn: asked.burn, Neighbors: time.Since(lastPeers) >= peersPoll}
 			ci := fetchChain(client, endpoint(svcs, "stacks-blockchain", rpcPort),
-				endpoint(svcs, "stacks-blockchain-api", apiPort), c.Value(refKey), signers)
+				endpoint(svcs, "stacks-blockchain-api", apiPort), c.Value(refKey), signers, opts)
+			if ci.PeersFetched {
+				lastPeers, peersIn, peersOut = time.Now(), ci.PeersIn, ci.PeersOut
+			} else {
+				ci.PeersIn, ci.PeersOut = peersIn, peersOut
+			}
+			if opts.Pox && ci.NodeErr == "" {
+				asked.at(ci.Burn)
+			}
+			switch {
+			case ci.PoxFetched:
+				pox, poxSigners = ci.Pox, ci.Signers
+			case synced && pox != nil:
+				ci.Pox, ci.Signers = pox, poxSigners
+			}
+			_, lv := syncStatus(ci, time.Now())
+			synced = lv == lvOK
+			// Synced with no PoX yet (the first poll after a start, which can't know it's synced until
+			// now): ask right away instead of a poll later (owner, 2026-12-03: "waiting" showed at the tip)
+			if synced && pox == nil && !ci.PoxFetched && asked.due(ci.Burn) {
+				asked.at(ci.Burn)
+				if again := fetchChain(client, endpoint(svcs, "stacks-blockchain", rpcPort), "", "", signers,
+					chainOpts{Pox: true}); again.PoxFetched {
+					pox, poxSigners = again.Pox, again.Signers
+					ci.Pox, ci.Signers, ci.PoxSkipped = pox, poxSigners, false
+				}
+			}
 			p.Send(chainMsg{ci, time.Now()})
 			if withSigner {
 				p.Send(signerMsg{fetchSigner(client, endpoint(svcs, "stacks-signer", signerPort)), time.Now()})
@@ -284,21 +329,25 @@ type (
 )
 
 type uiModel struct {
-	c        *Ctx
-	self     string
-	logs     *logFollower
-	w, h     int
-	now      time.Time
-	svcs     []uiService
-	svcErr   string
-	use      map[string]*resUse // by container name
-	chain    chainInfo
-	chainAt  time.Time
-	host     hostInfo
-	cpuHist  *ring
-	tipHist  *ring
-	signer   signerInfo
-	signerAt time.Time
+	c      *Ctx
+	self   string
+	logs   *logFollower
+	w, h   int
+	now    time.Time
+	svcs   []uiService
+	latest releasesMsg // the latest releases, when SBD_UI_CHECK_RELEASES=1 and the check got through
+	// The node's Bitcoin height and when it last changed, as seen by this dashboard (burnStall)
+	lastBurn  int64
+	burnSince time.Time
+	svcErr    string
+	use       map[string]*resUse // by container name
+	chain     chainInfo
+	chainAt   time.Time
+	host      hostInfo
+	cpuHist   *ring
+	tipHist   *ring
+	signer    signerInfo
+	signerAt  time.Time
 	// The signer's cumulative counters at each poll, for the last 10 minutes' rates
 	sigAcc, sigRej, sigProp *ring
 	logSvc                  string
@@ -308,11 +357,13 @@ type uiModel struct {
 	logView                 bool   // the full-screen log view; logs are followed only while it is open
 	confirm                 string // the action awaiting y/N
 	help                    bool
-	status                  string // result of the last action
+	status                  string   // result of the last action
+	repo, build             string   // the checkout's and sbd's commits (commit.go)
+	drift                   driftMsg // the checkout's config hashes and settings' age (drift.go)
 }
 
 func newUIModel(c *Ctx, self string) *uiModel {
-	return &uiModel{c: c, self: self, now: time.Now(), use: map[string]*resUse{},
+	return &uiModel{c: c, self: self, now: time.Now(), use: map[string]*resUse{}, repo: repoCommit(c.Dir), build: buildCommit(version),
 		cpuHist: newRing(histLen), tipHist: newRing(histLen),
 		sigAcc: newRing(signerWindow), sigRej: newRing(signerWindow), sigProp: newRing(signerWindow), logSvc: "stacks-blockchain"}
 }
@@ -387,8 +438,23 @@ var confirmText = map[string]string{
 	"r": "Restart the stack? The node is offline until it's back. y/N",
 }
 
+// confirmPrompt is the y/N question before an action.
+func (m *uiModel) confirmPrompt(key string) string {
+	if key == "e" {
+		if m.logView {
+			return "Export the " + m.logSvc + " log, gzipped, to exported-logs/<time>/? y/N"
+		}
+		return "Export every container's full log, gzipped (can be several GB), to exported-logs/<time>/? y/N"
+	}
+	return confirmText[key]
+}
+
 func (m *uiModel) run(key string) tea.Cmd {
 	args := actions[key]
+	// In the log view, the export is of the service shown
+	if key == "e" && m.logView {
+		args = append(slices.Clone(args), m.logSvc)
+	}
 	a := &actionCmd{self: m.self, dir: m.c.Dir, args: args}
 	name := strings.Join(args, " ")
 	return tea.Exec(a, func(err error) tea.Msg { return actionMsg{name, err} })
@@ -417,6 +483,9 @@ func (m *uiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case chainMsg:
 		m.chain, m.chainAt = msg.ci, msg.at
+		if msg.ci.Burn > 0 && msg.ci.Burn != m.lastBurn {
+			m.lastBurn, m.burnSince = msg.ci.Burn, msg.at
+		}
 		if u := m.use[m.container("stacks-blockchain")]; u != nil {
 			m.cpuHist.add(u.CPU)
 		}
@@ -432,6 +501,16 @@ func (m *uiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case hostMsg:
 		m.host = hostInfo(msg)
+	case driftMsg:
+		m.drift = msg
+	case releasesMsg:
+		// A failed check leaves the last known releases (none at first: versions show uncoloured)
+		if m.latest == nil {
+			m.latest = releasesMsg{}
+		}
+		for k, v := range msg {
+			m.latest[k] = v
+		}
 	case logMsg:
 		if m.logs != nil && msg.gen != m.logs.current() {
 			break
@@ -479,9 +558,9 @@ func (m *uiModel) key(k string) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case "?", "h":
 		m.help = true
-	case "x", "r":
+	case "x", "r", "e":
 		m.confirm = k
-	case "s", "p", "e":
+	case "s", "p":
 		return m, m.run(k)
 	case "w":
 		m.warnOnly = !m.warnOnly
@@ -574,7 +653,15 @@ func (m *uiModel) render() string {
 		return m.renderLogs(w, h)
 	}
 	var top []string
-	title := stHead.Render(fmt.Sprintf("sbd ui · %s · %s", m.c.Value("NETWORK"), m.c.Value("COMPOSE_PROFILES")))
+	head := fmt.Sprintf("sbd ui · %s · %s", m.c.Value("NETWORK"), m.c.Value("COMPOSE_PROFILES"))
+	// Named for what it is: the checkout's commit, not necessarily the one the stack was started from
+	switch {
+	case m.repo != "":
+		head += " · checkout " + m.repo
+	case m.build != "":
+		head += " · sbd " + m.build
+	}
+	title := stHead.Render(head)
 	clock := m.now.Format("15:04:05")
 	top = append(top, fit(title, w-len(clock)-1)+" "+clock)
 	top = append(top, m.serviceLines(w)...)
@@ -632,7 +719,7 @@ func (m *uiModel) bottom(keys string, w int) []string {
 	var b []string
 	switch {
 	case m.confirm != "":
-		b = append(b, stWarn.Render(confirmText[m.confirm]))
+		b = append(b, stWarn.Render(m.confirmPrompt(m.confirm)))
 	case m.status != "" || m.svcErr != "":
 		s := m.status
 		if m.svcErr != "" {
@@ -675,7 +762,7 @@ func (m *uiModel) renderLogs(w, h int) string {
 		}
 	}
 	top := []string{rule("LOGS "+m.logSvc+filter, w)}
-	return m.screen(top, logs, "l next service  w warn+  esc back  q quit", w, h)
+	return m.screen(top, logs, "l next service  w warn+  e export  esc back  q quit", w, h)
 }
 
 // clip makes every line exactly w wide and keeps the first h lines.
@@ -691,13 +778,15 @@ func clip(lines []string, w, h int) string {
 
 func (m *uiModel) serviceLines(w int) []string {
 	wide := w >= 80
-	row := func(svc, state, up, cpu, mem, io, rst string) string {
+	// VERSION (owner, 2026-12-04): the image tag; for stacks-core, the signer and the API, green when it is
+	// the latest release, yellow with ↑ when a newer one is out, uncoloured when that isn't known
+	row := func(svc, ver, state, up, cpu, mem, io, rst string) string {
 		if wide {
-			return fit(svc, 22) + " " + fit(state, 9) + " " + fmt.Sprintf("%6s %6s %10s %13s %4s", up, cpu, mem, io, rst)
+			return fit(svc, 22) + " " + fit(ver, 7) + " " + fit(state, 9) + " " + fmt.Sprintf("%6s %5s %9s %12s %4s", up, cpu, mem, io, rst)
 		}
 		return fit(svc, max(w-36, 8)) + " " + fit(state, 9) + " " + fmt.Sprintf("%6s %10s", cpu, mem)
 	}
-	lines := []string{stDim.Render(row("SERVICE", "STATE", "UP", "CPU", "MEM", "IO R/W", "RST"))}
+	lines := []string{stDim.Render(row("SERVICE", "VERSION", "STATE", "UP", "CPU", "MEM", "IO R/W", "RST"))}
 	svcs := m.shownServices()
 	if len(svcs) == 0 {
 		return append(lines, stWarn.Render("no containers: the stack isn't running (s starts it)"))
@@ -732,7 +821,15 @@ func (m *uiModel) serviceLines(w int) []string {
 		if s.Restarts > 0 {
 			rl = lvWarn
 		}
-		l := row(s.Service, level(state, lv), up, cpu, mem, io, "")
+		ver := imageVersion(s.Image)
+		if _, tracked := releaseOf[s.Service]; tracked && ver != "" && m.latest[releaseOf[s.Service]] != "" {
+			if m.newerRelease(s) != "" {
+				ver = level(ver+"↑", lvWarn)
+			} else {
+				ver = level(ver, lvOK)
+			}
+		}
+		l := row(s.Service, ver, level(state, lv), up, cpu, mem, io, "")
 		if wide {
 			l = strings.TrimRight(l, " ") + " " + level(fmt.Sprintf("%3s", rst), rl)
 		}
@@ -763,7 +860,7 @@ func (m *uiModel) chainLines() []string {
 		if !ci.BurnTime.IsZero() {
 			age := m.now.Sub(ci.BurnTime)
 			blv := lvOK
-			if age > burnStaleAge {
+			if _, stalled := m.burnStall(); stalled {
 				blv = lvWarn
 			}
 			burn += "  " + level("block "+shortDur(max(age, 0))+" ago", blv)
@@ -793,25 +890,30 @@ func (m *uiModel) chainLines() []string {
 func (m *uiModel) hostLines() []string {
 	h := m.host
 	var l []string
-	if len(h.Disks) > 0 {
-		var parts []string
-		for _, d := range h.Disks {
-			parts = append(parts, d.Label+" "+bytesIEC(d.Free))
-		}
-		l = append(l, "free    "+strings.Join(parts, ", "))
+	// Free space on the filesystem(s) holding the chainstate and the API database (not their size)
+	// "84% used · 345.0 free of 2.0 TiB": the share first, coloured as it fills, then the free space,
+	// which is what decides whether a seed or the next months fit (owner, 2026-12-03)
+	for _, d := range h.Disks {
+		pct, lv := usedPct(d.Total-d.Free, d.Total)
+		l = append(l, fmt.Sprintf("%-7s %s · %s", d.Label, level(fmt.Sprintf("%d%% used", pct), lv), ofIEC(d.Free, d.Total, "free")))
 	}
 	if h.Load != "" {
 		l = append(l, "load    "+h.Load)
 	}
 	if h.MemTotal > 0 {
-		l = append(l, fmt.Sprintf("memory  %s used of %s", bytesIEC(h.MemTotal-h.MemAvail), bytesIEC(h.MemTotal)))
+		used := h.MemTotal - h.MemAvail
+		pct, lv := usedPct(used, h.MemTotal)
+		l = append(l, "memory  "+level(fmt.Sprintf("%d%% used", pct), lv)+" · "+strings.Replace(ofIEC(used, h.MemTotal, "used"), " used of ", " of ", 1))
 	}
 	cpu := m.cpuHist.values()
 	if len(cpu) > 0 {
-		l = append(l, fmt.Sprintf("cpu     %s %.0f%%", sparkline(cpu, 24), cpu[len(cpu)-1]))
+		// The last hour in 24 bars of 2.5 min (the average of each), like the blocks graph below
+		l = append(l, fmt.Sprintf("cpu     %s %.0f%%", padLeft(sparkline0(meanBuckets(cpu, blockBucket), graphWidth), graphWidth), cpu[len(cpu)-1]))
 	}
-	if tips := m.tipHist.values(); len(tips) > 1 {
-		l = append(l, "tip     "+sparkline(tips, 24))
+	// Blocks per 2.5 min over the last hour (24 bars), and the last minute's rate
+	if tips := m.tipHist.values(); len(tips) > 12 {
+		bars := padLeft(sparkline0(blockBuckets(tips, blockBucket), graphWidth), graphWidth)
+		l = append(l, fmt.Sprintf("blocks  %s %.0f/min", bars, tips[len(tips)-1]-tips[len(tips)-13]))
 	}
 	return l
 }
@@ -823,12 +925,37 @@ type problem struct {
 
 // problems are what needs a look, from state only: containers, whether the node and the API answer,
 // and the chain checks. Log messages change between releases, so none are matched (owner, 2026-11-09).
+// burnStall reports how long the node's Bitcoin height has stood still, and whether that is longer
+// than Bitcoin's own gaps (burnStaleAge). At the tip, from the latest Bitcoin block's age. While
+// behind, that block is old by nature (F10), so from how long this dashboard has seen the height
+// unchanged: a stalled Bitcoin peer, which stops the node and makes it fall behind, still shows
+// (found by review, 2026-12-08: the warning hid itself in that case).
+func (m *uiModel) burnStall() (time.Duration, bool) {
+	ci := m.chain
+	if _, lv := syncStatus(ci, m.now); lv == lvOK {
+		if ci.BurnTime.IsZero() {
+			return 0, false
+		}
+		d := m.now.Sub(ci.BurnTime)
+		return d, d > burnStaleAge
+	}
+	if m.burnSince.IsZero() {
+		return 0, false
+	}
+	d := m.now.Sub(m.burnSince)
+	return d, d > burnStaleAge
+}
+
 func (m *uiModel) problems() []problem {
 	if m.chainAt.IsZero() {
 		return []problem{{"checking…", lvOK}}
 	}
 	var ps []problem
 	add := func(lv int, format string, a ...any) { ps = append(ps, problem{fmt.Sprintf(format, a...), lv}) }
+	if m.repo != "" && m.build != "" && !sameCommit(m.repo, m.build) {
+		add(lvWarn, "sbd was built from %s, the checkout is at %s: ./scripts/build-sbd.sh", m.build, m.repo)
+	}
+	m.driftProblems(add)
 	running := map[string]bool{}
 	for _, s := range m.shownServices() {
 		switch {
@@ -842,6 +969,10 @@ func (m *uiModel) problems() []problem {
 			add(lvWarn, "%s restarted %s ago (%d restarts)", s.Service, shortDur(m.now.Sub(s.Started)), s.Restarts)
 		}
 		running[s.Service] = running[s.Service] || s.State == "running"
+		if v := m.newerRelease(s); v != "" {
+			short := shortName[s.Service]
+			add(lvWarn, "%s %s is out (running %s): sbd update %s --version %s", short, v, imageVersion(s.Image), short, v)
+		}
 	}
 	ci := m.chain
 	if running["stacks-blockchain"] && ci.NodeErr != "" {
@@ -858,8 +989,8 @@ func (m *uiModel) problems() []problem {
 			add(lvWarn, "the API is %s blocks behind the node: is it receiving blocks?", commas(lag))
 		}
 	}
-	if !ci.BurnTime.IsZero() && m.now.Sub(ci.BurnTime) > burnStaleAge {
-		add(lvWarn, "no new Bitcoin block for %s: check the Bitcoin peer (BTC_HOST)", shortDur(m.now.Sub(ci.BurnTime)))
+	if d, stalled := m.burnStall(); stalled {
+		add(lvWarn, "no new Bitcoin block for %s: check the Bitcoin peer (BTC_HOST)", shortDur(d))
 	}
 	if ci.NodeErr == "" && ci.PeersIn+ci.PeersOut == 0 {
 		add(lvBad, "the node has no peers")
@@ -877,6 +1008,9 @@ func (m *uiModel) problems() []problem {
 func (m *uiModel) poxLines() []string {
 	ci := m.chain
 	if ci.Pox == nil {
+		if ci.PoxSkipped {
+			return []string{stDim.Render("shown once the node has caught up")}
+		}
 		return []string{stDim.Render("no PoX data from the node yet")}
 	}
 	p := ci.Pox
@@ -885,7 +1019,7 @@ func (m *uiModel) poxLines() []string {
 	if p.Next.UntilPrepare <= 0 {
 		cycle = fmt.Sprintf("cycle   %d, prepare phase for %d · starts in %s blocks (~%s)", p.Current.ID, p.Next.ID, commas(p.Next.UntilReward), eta(p.Next.UntilReward))
 	}
-	l := []string{cycle, fmt.Sprintf("stacked %s · %d so far %s · minimum %s", stx(p.Current.Stacked), p.Next.ID, stx(p.Next.Stacked), stx(p.MinUSTX))}
+	l := []string{cycle, fmt.Sprintf("stacked %s now · %s so far for cycle %d · min to stack %s", stx(p.Current.Stacked), strings.TrimSuffix(stx(p.Next.Stacked), " STX"), p.Next.ID, stx(p.MinUSTX))}
 	switch {
 	case ci.Signatures >= 0 && ci.Signers > 0:
 		l = append(l, fmt.Sprintf("signed  %d signatures on block %s (%d signers in cycle %d)", ci.Signatures, commas(ci.APITip), ci.Signers, p.Current.ID))
@@ -903,9 +1037,17 @@ func (m *uiModel) helpLines() []string {
 		"  x  stop       sbd stop (asks first; the node stops first)",
 		"  r  restart    sbd restart (asks first)",
 		"  p  pull       sbd pull (then restart to use the new images)",
-		"  e  export     sbd logs export (to exported-logs/)",
+		"  e  export     sbd logs export (asks first): every container's log, gzipped,",
+		"                to exported-logs/<time>/; in the log view, that service only",
 		"  l  logs       full-screen log: l next service, w warnings only, esc back",
 		"  q  quit       the stack keeps running",
+		"",
+		"VERSION: the image's tag. With SBD_UI_CHECK_RELEASES=1 the node, signer and API",
+		"versions are green when current, yellow with ↑ when a newer release is out.",
+		"HOST disk: how full the filesystem with the chainstate and the API database is",
+		"(chain and db when they're on different ones), and its free space; not their size.",
+		"HOST cpu and blocks: the last hour in bars of 2.5 min (node CPU averaged; new",
+		"blocks counted, so an empty bar is a stall); dots are minutes not seen yet.",
 		"",
 		stHead.Render("In a shell (not in the dashboard)"),
 		"",
@@ -957,8 +1099,8 @@ func window(r *ring) (float64, time.Duration) {
 	return v[len(v)-1] - v[0], time.Duration(len(v)-1) * pollTime
 }
 
-// signerLines: the signer's view of the node, its cycle, and the block responses it sent (refactor/13
-// T10). Whether it is registered in the cycle's signer set isn't shown: that needs its public key.
+// signerLines: the signer's view of the node, its cycle, and the block responses it sent. Whether it
+// is registered in the cycle's signer set isn't shown: that needs its public key.
 func (m *uiModel) signerLines() []string {
 	si := m.signer
 	switch {

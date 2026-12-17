@@ -16,8 +16,8 @@ import (
 // fetchSegmented downloads url with d.Connections parallel Range requests, chunk by chunk, and still
 // hashes while downloading: a hasher reads each chunk back in order right after it is written (from
 // the page cache). One stream from the archive runs at about 44 MB/s; four saturate a 1 Gbit/s link
-// (refactor/15 "Phase 3c"). Finished chunks are recorded in <dest>.parts, so an interrupted download
-// resumes where it stopped.
+// (measured). Finished chunks are recorded in <dest>.parts, so an interrupted download resumes where
+// it stopped.
 func (d *Downloader) fetchSegmented(ctx context.Context, url, dest string, p *Progress) (string, error) {
 	size := p.Total
 	chunk := d.ChunkSize
@@ -62,6 +62,15 @@ func (d *Downloader) fetchSegmented(ctx context.Context, url, dest string, p *Pr
 			return "", err
 		}
 	}
+	var have int64
+	for i, ok := range done {
+		if ok {
+			start, end := span(i)
+			have += end - start
+		}
+	}
+	p.Resumed.Store(have)
+	p.Done.Store(have)
 
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -143,7 +152,7 @@ func (d *Downloader) fetchChunk(ctx context.Context, url string, f *os.File, sta
 			return nil
 		}
 		p.Done.Add(-written) // counted again on the retry
-		if ctx.Err() != nil || errors.Is(err, errPermanent) {
+		if ctx.Err() != nil || (errors.Is(err, errPermanent) || noSpace(err)) {
 			return err
 		}
 		select {
@@ -151,7 +160,7 @@ func (d *Downloader) fetchChunk(ctx context.Context, url string, f *os.File, sta
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-		backoff *= 2
+		backoff = min(backoff*2, time.Minute) // at most a minute: a real failure gives up within minutes
 	}
 	return err
 }
@@ -167,12 +176,8 @@ func (d *Downloader) chunkOnce(ctx context.Context, url string, f *os.File, star
 		return 0, err
 	}
 	defer resp.Body.Close()
-	switch resp.StatusCode {
-	case http.StatusPartialContent:
-	case http.StatusNotFound, http.StatusForbidden:
-		return 0, fmt.Errorf("%w: HTTP %s", errPermanent, resp.Status)
-	default:
-		return 0, fmt.Errorf("HTTP %s", resp.Status)
+	if resp.StatusCode != http.StatusPartialContent {
+		return 0, httpError(url, resp)
 	}
 	w := &offsetWriter{f: f, off: start, p: p}
 	if _, err := io.Copy(w, resp.Body); err != nil {

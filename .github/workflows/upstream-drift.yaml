@@ -1,4 +1,4 @@
-## Tier 0 upstream template check (refactor/11 Q27, refactor/HANDOFF.md).
+## Read-only upstream template check.
 ## Reports when stacks-core `main` sample/conf differs from conf/upstream/ by failing this workflow,
 ## which notifies by the usual "workflow failed" email. It never writes: read-only token, no secrets,
 ## no branch pushes, no PRs. Fix drift by hand: tools/sync-upstream-conf.sh, review, signed commit, PR.

@@ -32,7 +32,7 @@ func (s Snapshot) String() string {
 	return fmt.Sprintf("%s: core %s, API %s, pg%d", s.Date, s.Core, s.API, s.PG)
 }
 
-// Selection is the outcome of the Q24 pair rule (refactor/11 Q24).
+// Selection is the snapshot pair chosen: the newest same-date chainstate and API dump the pins allow.
 type Selection struct {
 	Chosen   *Snapshot // newest same-date pair compatible with the pins
 	Latest   *Snapshot // newest same-date pair at any version, for messages
@@ -41,12 +41,12 @@ type Selection struct {
 
 var (
 	chainRe = regexp.MustCompile(`([a-z]+)-stacks-blockchain-([0-9][0-9.]*)-([0-9]{8})\.tar\.zst`)
-	// Local chainstate archives may be recompressed (refactor/11 Q16)
+	// Local chainstate archives may be recompressed
 	localChainRe = regexp.MustCompile(`([a-z]+)-stacks-blockchain-([0-9][0-9.]*)-([0-9]{8})\.(?:tar\.zst|tar\.gz|tgz|tar\.xz|tar)$`)
 	dumpRe       = regexp.MustCompile(`stacks-blockchain-api-pg-([0-9]+)-([0-9][0-9.]*)-([0-9]{8})\.dump`)
 )
 
-// Select applies the Q24 rule to the archive listings: the newest date on which both a chainstate
+// Select picks from the archive listings: the newest date on which both a chainstate
 // archive and an API dump exist with compatible versions (same major as the pin and not newer;
 // dump postgres major not newer than POSTGRES_VERSION). Dates are never mixed, `-latest` is never
 // used. An error explains why nothing qualifies and names the latest snapshot.

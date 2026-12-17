@@ -1,4 +1,4 @@
-## Release (refactor/11 §D.1 phase 4): on a pushed v* tag only. Publishes the sbd binary as a GitHub
+## Release: on a pushed v* tag only. Publishes the sbd binary as a GitHub
 ## Release and the sbd image to ghcr.io/<owner>/sbd. A tag with a suffix (v1.2.3-rc.1) is a prerelease
 ## and doesn't move the image's `latest`. Write access is granted per job, only where it publishes.
 ## For now Linux x86-64 only (owner, 2026-11-02); the code also builds for darwin, windows, freebsd and
@@ -29,7 +29,7 @@ jobs:
       run:
         working-directory: tools/sbd
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
       ## checkout leaves the tag as a plain ref: fetch the tag object, then ask GitHub whether its
       ## signature verifies against a key registered on the tagger's GitHub account
       - name: verify the tag is signed (GitHub-verified signature)
@@ -44,7 +44,7 @@ jobs:
           read -r verified reason < <(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${obj}" --jq '"\(.verification.verified) \(.verification.reason)"')
           [ "${verified}" = true ] || { echo "::error::${TAG} has no GitHub-verified signature (${reason}): sign it with a key added to your GitHub account"; exit 1; }
           echo "${TAG}: signature verified by GitHub"
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
         with:
           go-version: "1.27"
           cache: false
@@ -61,7 +61,7 @@ jobs:
               -ldflags="-s -w -X main.version=${VERSION}" -o "dist/sbd-${VERSION}-${os}-${arch}" .
           done
           (cd dist && sha256sum sbd-* > SHA256SUMS && cat SHA256SUMS)
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: sbd-binaries
           path: tools/sbd/dist/
@@ -76,11 +76,11 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: sbd-binaries
           path: dist
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
         with:
           subject-path: dist/*
       - name: gh release create
@@ -102,7 +102,7 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
       - name: build and push ghcr.io/<owner>/sbd:<tag> (and latest for a final release)
         env:
           TAG: ${{ github.ref_name }}
@@ -121,7 +121,7 @@ jobs:
           digest=$(docker inspect --format '{{index .RepoDigests 0}}' "${image}:${TAG}"); digest=${digest#*@}
           echo "name=${image}" >> "$GITHUB_OUTPUT"; echo "digest=${digest}" >> "$GITHUB_OUTPUT"
         id: push
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
         with:
           subject-name: ${{ steps.push.outputs.name }}
           subject-digest: ${{ steps.push.outputs.digest }}

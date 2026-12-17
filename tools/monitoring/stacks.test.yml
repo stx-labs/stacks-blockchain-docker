@@ -21,7 +21,7 @@ tests:
           - exp_labels: {severity: critical, job: stacks-node}
             exp_annotations:
               summary: "Stacks tip hasn't advanced for 10 minutes"
-              description: "No new Stacks block in 10 minutes although the node has peers. Either the node can't get a block it is missing from its peers, or a blocked event observer (API or signer down) is stalling it (refactor/09 D46/D55)."
+              description: "No new Stacks block in 10 minutes although the node has peers. Either the node can't get a block it is missing from its peers, or a blocked event observer (API or signer down) is stalling it."
 
   ## A network-wide pause at a tenure change (6 min on the mainnet soak, 2026-11-13) must not fire
   - interval: 1m

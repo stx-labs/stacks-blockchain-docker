@@ -1,123 +1,91 @@
 # Configuration
 
-Settings live in `.env` (created from [`sample.env`](../sample.env) if missing). The node and signer
-configs, `./conf/<network>/Config.toml` and `Signer.toml`, are **generated** by the `config` job on every
-start from the templates in `./conf/<network>/*.sample` and the `.env` values; don't edit them, the next
-start overwrites them. Put your own settings in:
+All settings are read from `.env`, which starts as a copy of [`sample.env`](../sample.env). `sample.env` also explains each setting.
 
-- `./conf/<network>/Config.overrides.toml`: any `stacks-node` setting. Tables are merged into the
-  generated file, keys you set win, and `[[events_observer]]` entries are added to the generated ones.
-- `./conf/<network>/Signer.overrides.toml`: the same for the signer.
+*Note*:
 
-The templates follow upstream stacks-core: `conf/upstream/` holds its sample configs (commit in
-`conf/upstream/SOURCE`), `conf/<network>/Config.deployment.toml` this repo's defaults, and maintainers
-regenerate the templates with `tools/sync-upstream-conf.sh`.
+To move the stacks-core, signer and API images to the versions in `sample.env` (tested together), `git pull`, then `sbd update --all`
+([Upgrading](./upgrade.md)).
 
-A hand-edited `Config.toml` from an earlier version is moved to `Config.toml.legacy` the first time the
-job runs; copy any custom settings from it into `Config.overrides.toml`, or let
-`docker compose run --rm config suggest` (`sbd migrate`) write them to `Config.overrides.toml.suggested`
-for review.
+`sbd init` asks for `PG_USER`, and generates `AUTH_TOKEN`, `PG_PASSWORD` (and with monitoring, `GRAFANA_ADMIN_PASSWORD`).
 
-The `[[events_observer]]` blocks follow the enabled services: the API observer only with the `api`
-profile, the signer observer only with `signer`. Any configured observer is a liveness dependency of the
-node, which blocks delivering events while it is unreachable.
+How the services reach each other (their names and internal ports) is
+fixed in `compose.yaml` and is not directly configurable.
 
-## Environment Variables
+## Node and signer settings
 
-Most variables in `.env` shouldn't be modified, but there are a few you may wish to change before starting the services.
+`conf/<network>/Config.toml` (the node) and `Signer.toml` (the signer) are **generated** on every start from `.env` and the templates in `conf/<network>/`. **Don't edit them: the next start overwrites them.**
 
-### Global Settings
+To persist custom config settings, set them in the following files, which take precedence over generated settings:
 
-| Name                            | Description                                           | Default Value             |
-| ------------------------------- | ----------------------------------------------------- | ------------------------- |
-| `DOCKER_NETWORK`                | Name of docker network used to launch services        | `stacks`                  |
-| `COMPOSE_PROFILES`              | Services `docker compose up -d` starts: always `node` and `api` (API + postgres), plus any of `signer`, `proxy`, `monitoring`. `sbd start --with/--without` edits it | `node,api` |
-| `DATA_ROOT`                     | Where the data lives: `<DATA_ROOT>/<network>/{stacks-blockchain,postgres,stacks-signer}` and `<DATA_ROOT>/bns-data` | `./persistent-data` |
-| `STACKS_DATA_DIR`, `POSTGRES_DATA_DIR`, `SIGNER_DATA_DIR` | One component's data dir, e.g. on a dedicated disk | under `DATA_ROOT` |
-| `API_BIND_ADDR`, `RPC_BIND_ADDR` | Host address the API (3999) and the node RPC (20443) are published on. To serve the API to other machines, prefer the `proxy` profile | `127.0.0.1` |
-| `PROXY_BIND_ADDR`, `PROXY_HTTP_PORT`, `PROXY_HTTPS_PORT` | The `proxy` profile (Caddy), the way to serve the API to other machines: the address and host ports it is published on | `0.0.0.0`, `80`, `443` |
-| `PROXY_TLS`, `PROXY_DOMAIN`, `PROXY_ACME_EMAIL` | HTTPS for the proxy. `PROXY_TLS=1` serves HTTPS on 443 and redirects HTTP to it: with `PROXY_DOMAIN`, a Let's Encrypt certificate Caddy obtains and renews (the name must point at this host, and 80 and 443 be reachable from the internet); without it, a self-signed one. `PROXY_ACME_EMAIL`: optional contact for expiry warnings | `0`, empty, empty |
-| `CADDY_VERSION` | The proxy's Caddy image | `2.11.9-alpine` |
-| `STACKS_P2P_ADDRESS` | The address peers reach this node on (`host:port`), advertised to them. Empty, the default, is a node behind NAT that only connects out. Set it when the P2P port is forwarded or public, then rebuild the peer database ([Behind NAT](./requirements.md#behind-nat)) | empty |
-| `POSTGRES_LOCAL`, `POSTGRES_LOCAL_PORT` | `1` publishes postgres on `127.0.0.1:POSTGRES_LOCAL_PORT` for local tools. It is never published beyond this host: only the API uses it | `0`, `5432` |
-| `SBD_UI_REFERENCE_API`          | `sbd ui` only: a public API (e.g. `https://api.hiro.so`) whose tip the dashboard compares the node with; within 15 blocks counts as synced. Unset, "synced" means the latest block is under 5 minutes old, and the dashboard makes no outbound calls | empty |
-| `PROMETHEUS_PORT`, `GRAFANA_PORT`, `GRAFANA_ADMIN_PASSWORD`, `PROMETHEUS_RETENTION`, `PROMETHEUS_APP_SCRAPE_INTERVAL`, `MONITORING_GRAFANA`, `MONITORING_CONTAINER_METRICS` | The `monitoring` profile, see [Monitoring](./monitoring.md). Always on 127.0.0.1 | `9090`, `3000`, empty, `30d`, `15s`, `1`, `1` |
-| `STACKS_BLOCKCHAIN_VERSION`     | Stacks Blockchain Docker image version                | `latest released version` |
-| `STACKS_SIGNER_VERSION`         | Stacks Signer Docker image version                    | `latest released version` |
-| `STACKS_BLOCKCHAIN_API_VERSION` | Stacks Blockchain API Docker image version            | `latest released version` |
-| `POSTGRES_VERSION`              | Postgres Docker image version                         | `14`                      |
+- `conf/<network>/Config.overrides.toml` for the node.
+- `conf/<network>/Signer.overrides.toml` for the signer.
 
-### Stacks Signer Settings
+The node will check config entries, and stops with a message if a setting is rejected.
 
-#### You must set values for the _SIGNER_PRIVATE_KEY_ on the specific network if you're running a signer, otherwise they can be left empty.
+The node sends each block to the API (and to the signer, if running), and waits until it's taken. So
+if the API is down, the node pauses until it's back (see `API_OBSERVER_TIMEOUT_MS` below).
 
-| Name                         | Description                                                                                      | Default Value |
-| ---------------------------- | ------------------------------------------------------------------------------------------------ | ------------- |
-| `AUTH_TOKEN`                 | Authorization token for HTTP requests made from the signer to your Stacks node                   | `1234`        |
-| `SIGNER_PRIVATE_KEY`         | The private key of the signer, on mainnet.                                                       |               |
-| `TESTNET_SIGNER_PRIVATE_KEY` | The private key of the signer, on testnet.                                                       |               |
-| `STACKS_SIGNER_PORT`         | The port where the signer will expose an RPC endpoint for receiving events from your Stacks node | `30000`       |
-| `SIGNER_METRICS_PORT`        | The port where the signer will expose an endpoint for reading metrics                            | `9154`        |
+Any older hand-edited `Config.toml` is kept as `Config.toml.legacy`; `sbd migrate` moves your settings from it into `Config.overrides.toml` ([Upgrading](./upgrade.md#an-install-from-before-the-compose-layout)).
 
-### API Settings
+The templates come from stacks-core's own samples (`conf/upstream/`). Update them with `tools/sync-upstream-conf.sh`.
 
-#### Recommened to leave these settings _as is_
+## Settings you may want to change
 
-| Name                         | Description                                                                                                 | Default Value                              |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| `NODE_ENV`                   | Application environment the API is running                                                                  | `production`                               |
-| `GIT_TAG`                    | Application Git tag                                                                                         | `master`                                   |
-| `PG_HOST`                    | Host of the postgres instance for the API's datastore                                                       | `postgres`                                 |
-| `PG_PORT`                    | Port of the postgres service                                                                                | `5432`                                     |
-| `PG_USER`                    | Postgres username                                                                                           | `postgres`                                 |
-| `PG_PASSWORD`                | Postgres password                                                                                           | `postgres`                                 |
-| `PG_DATABASE`                | Postgres database name                                                                                      | `postgres`                                 |
-| `PG_SHMSIZE`                 | Shared memory size for Postgres                                                                             | `256MB`                                    |
-| `STACKS_CORE_EVENT_PORT`     | Port to accept incoming Stacks Blockchain events                                                            | `3700`                                     |
-| `STACKS_CORE_EVENT_HOST`     | IPv4 to accept incoming Stacks Blockchain events                                                            | `0.0.0.0`                                  |
-| `STACKS_BLOCKCHAIN_API_PORT` | Port to run the HTTP interface                                                                              | `3999`                                     |
-| `STACKS_BLOCKCHAIN_API_HOST` | IPv4 to run the HTTP interface                                                                              | `0.0.0.0`                                  |
-| `STACKS_BLOCKCHAIN_API_DB`   | Database type to store data                                                                                 | `pg`                                       |
-| `STACKS_CORE_RPC_HOST`       | FQDN of the Stacks Blockchain service for RPC proxy requests                                                | `stacks-blockchain`                        |
-| `STACKS_CORE_RPC_PORT`       | RPC port of the Stacks Blockchain service                                                                   | `20443`                                    |
-| `STACKS_CORE_P2P_PORT`       | P2P port of the Stacks Blockchain service                                                                   | `20444`                                    |
-| `API_OBSERVER_TIMEOUT_MS`    | Timeout (ms) for the node's event delivery to the API. The node retries a failed delivery with a backoff of up to 3x this value, so it also bounds how long the node stays blocked after the API comes back. Written to `timeout_ms` of the API `[[events_observer]]` in `Config.toml` on every start. Measured on mainnet (2026-11): the genesis block takes the API about 38 s, every later block at most 12 s, so keep it at 60 s or more | `60000` |
-
-#### Options commented out by default
-
-| Name                                   | Description                                        | Default Value |
-| -------------------------------------- | -------------------------------------------------- | ------------- |
-| `STACKS_API_ENABLE_FT_METADATA`        | Enables storing metadata for fungible events       | `0`           |
-| `STACKS_API_ENABLE_NFT_METADATA`       | Enables storing metadata for non-fungible events   | `0`           |
-| `STACKS_API_TOKEN_METADATA_ERROR_MODE` | Token metadata error handling level                | `warning`     |
-| `BNS_IMPORT_DIR`                       | Required with a path to import/use legacy BNS data | `/bns-data`   |
-
-### Stacks Blockchain Settings
-
-| Name                      | Description                                                                                            | Value  |
-| ------------------------- | ------------------------------------------------------------------------------------------------------ | ------ |
-| `RUST_BACKTRACE`          | Display full rust backtrace on unexepcted binary exit                                                  | `full` |
-| `STACKS_LOG_DEBUG`        | Verbose output logs                                                                                    | `0`    |
-| `STACKS_LOG_JSON`         | Output logs in json format                                                                             | `0`    |
-| `STACKS_SHUTDOWN_TIMEOUT` | Time to wait for Stacks Blockchain to shutdown properly.<br>_recommended to leave this at the default_ | `1200` |
-| `NODE_METRICS_PORT`       | The port where the node will expose an endpoint for reading metrics                                    | `9153` |
-
-### Burnchain Settings
-
-#### Mainnet Burnchain Defaults
-
-| Name           | Description                           | Default Value                |
-| -------------- | ------------------------------------- | ---------------------------- |
-| `BTC_HOST`     | Bitcoin node the Stacks node follows over P2P. Use your own if at all possible: the default public peer is shared and often busy | `bitcoin.mainnet.stacks.org` |
-| `BTC_RPC_USER` | Optional RPC username for bitcoin mainnet host. A follower doesn't need one | _(unset)_ |
-| `BTC_RPC_PASS` | Optional RPC password for bitcoin mainnet host. A follower doesn't need one | _(unset)_ |
-| `BTC_RPC_PORT` | RPC port for bitcoin mainnet host     | `8332`                       |
-| `BTC_P2P_PORT` | P2P port for bitcoin mainnet host     | `8333`                       |
-
-#### Testnet Burnchain Defaults
-
-| Name            | Description                           | Default Value                |
-| --------------- | ------------------------------------- | ---------------------------- |
-| `TBTC_HOST`     | FQDN of bitcoin testnet host         | `bitcoin.regtest.hiro.so` |
-| `TBTC_RPC_PORT` | RPC port for bitcoin testnet host     | `18332`                      |
-| `TBTC_P2P_PORT` | P2P port for bitcoin testnet host     | `18333`                      |
+| Setting | What it does | Default |
+|---|---|---|
+| `NETWORK` | `mainnet` or `testnet` | `mainnet` |
+| `COMPOSE_PROFILES` | The services to run: `node,api`, plus any of `signer`, `proxy`, `monitoring` | `node,api` |
+| `DATA_ROOT` | Where the data goes | `./persistent-data` |
+| `STACKS_DATA_DIR` | Stacks blockchain data | under `DATA_ROOT` |
+| `POSTGRES_DATA_DIR` | Postgres data | under `DATA_ROOT` |
+| `SIGNER_DATA_DIR` | Signer data | under `DATA_ROOT` |
+| `BTC_HOST` | The Bitcoin node to follow. *Use your own if you can* | `bitcoin.mainnet.stacks.org` |
+| `BTC_P2P_PORT` | P2P port of the Bitcoin node | `8333` |
+| `TBTC_HOST` | The Bitcoin testnet node to follow | `bitcoin.regtest.hiro.so` |
+| `TBTC_P2P_PORT` | P2P port of the Bitcoin testnet node | `18444` |
+| `STACKS_P2P_ADDRESS` | The address other nodes can reach yours on (`host:port`). Leave it empty behind NAT ([details](./requirements.md#behind-a-nat)) | empty |
+| `SIGNER_PRIVATE_KEY` | Mainnet signer's key, if you run one | empty |
+| `TESTNET_SIGNER_PRIVATE_KEY` | Testnet signer's key, if you run one | empty |
+| `AUTH_TOKEN` | Shared secret between the node and the signer. `sbd init` generates one | `1234` |
+| `API_BIND_ADDR` | Address the API (3999) listens on. `0.0.0.0` opens it to other machines | `127.0.0.1` |
+| `RPC_BIND_ADDR` | Address the node RPC (20443) listens on. `0.0.0.0` opens it to other machines | `127.0.0.1` |
+| `STACKS_BLOCKCHAIN_API_PORT` | The API's port on this host. Change it if other software uses it | `3999` |
+| `STACKS_CORE_RPC_PORT` | The node's RPC port on this host | `20443` |
+| `STACKS_CORE_P2P_PORT` | The node's P2P port, open to other nodes | `20444` |
+| `NODE_METRICS_PORT` | The node's metrics port on this host | `9153` |
+| `SIGNER_METRICS_PORT` | The signer's metrics port on this host | `9154` |
+| `PROXY_HTTP_PORT` | The proxy's HTTP port | `80` |
+| `PROXY_HTTPS_PORT` | The proxy's HTTPS port. Keep 443: the HTTP redirect and Let's Encrypt both expect it | `443` |
+| `PROXY_BIND_ADDR` | The address the proxy listens on. `0.0.0.0` is every interface | `0.0.0.0` |
+| `PROXY_TLS` | `1` adds HTTPS on `PROXY_HTTPS_PORT`, and HTTP then redirects to it ([details](./usage.md#exposing-services)) | off |
+| `PROXY_DOMAIN` | With `PROXY_TLS=1`, the domain to get a Let's Encrypt certificate for. It must point at this host, and ports 80 and 443 must be reachable from the internet. Empty: a self-signed certificate | empty |
+| `PROXY_ACME_EMAIL` | Optional: the email Let's Encrypt writes to about expiring certificates | empty |
+| `PG_USER` | The Postgres database user. **Set before the first start or seed**: after that, edits do not change the database | `postgres` |
+| `PG_PASSWORD` | The Postgres database password. **Set before the first start or seed**: after that, edits do not change the database | `postgres` |
+| `PG_DATABASE` | The Postgres database name. Any name works, also when starting from a snapshot | `postgres` |
+| `PG_SCHEMA` | The schema the API uses | `public` |
+| `PG_SHMSIZE` | Postgres's shared memory. Raise it if postgres logs "No space left on device" ([details](./issues.md#postgres-no-space-left-on-device)) | `256MB` |
+| `POSTGRES_LOCAL` | `1` lets tools on this host reach the database (e.g. `psql`) | `0` |
+| `POSTGRES_LOCAL_PORT` | Local Postgres port if `POSTGRES_LOCAL` is set to `1` | `5432` |
+| `GRAFANA_ADMIN_PASSWORD` (and other monitoring settings) | See [Monitoring](./monitoring.md) | |
+| `SBD_UI_REFERENCE_API` | `sbd ui`: compare with a public node's height, e.g. `https://api.hiro.so` | empty |
+| `SBD_UI_CHECK_RELEASES` | `sbd ui`: `1` checks hourly for newer stacks-core, signer and API releases | empty |
+| `SEED_DEFER_INDEXES` | API indexes (comma-separated) to build in the background after the stack starts, instead of during a snapshot's restore. `sbd init` sets the slow NFT index on mainnet ([details](./usage.md#start-from-a-snapshot)) | empty |
+| `SEED_DOWNLOAD_DIR` | Where snapshots are downloaded, and where your own archives are looked for. Downloads are deleted after a successful seed | `./persistent-data/seed-downloads` |
+| `SEED_CONNECTIONS` | Parallel connections per file while downloading a snapshot. 4 fills a 1 Gbit/s link | `4` |
+| `SEED_RESTORE_JOBS` | Parallel jobs restoring the API database from a snapshot | the CPU count, at most 8 |
+| `SEED_PG_MAINTENANCE_MEM` | Memory postgres may use per index build while restoring a snapshot | `1GB` |
+| `STACKS_BLOCKCHAIN_VERSION` | stacks-core image version. To change it: `sbd update stacks-blockchain --version <version>` | the version in `sample.env` |
+| `STACKS_SIGNER_VERSION` | stacks-signer image version. Keep it on stacks-core's version, updating stacks-core first: `sbd update stacks-signer --version <version>` | the version in `sample.env` |
+| `STACKS_BLOCKCHAIN_API_VERSION` | stacks-blockchain-api image version. To change it: `sbd update stacks-blockchain-api --version <version>` | the version in `sample.env` |
+| `CADDY_VERSION` | The proxy's image version (Caddy) | the version in `sample.env` |
+| `NGINX_VERSION` | The image version for `POSTGRES_LOCAL` (nginx) | the version in `sample.env` |
+| `POSTGRES_VERSION` | The postgres major. Raising it needs a database upgrade ([details](./usage.md#upgrade-postgres-to-a-new-major)) | `17` |
+| `STACKS_LOG_DEBUG` | Verbose node logs | `0` |
+| `STACKS_LOG_JSON` | JSON node logs | `0` |
+| `STACKS_SHUTDOWN_TIMEOUT` | Seconds the node gets to stop cleanly. Keep the default | `1200` |
+| `API_OBSERVER_TIMEOUT_MS` | How long the node waits for the API to take a block. Keep it at 60 s or more | `60000` |
+| `STACKS_API_ENABLE_FT_METADATA` | Store fungible token metadata in the API (commented out) | off |
+| `STACKS_API_ENABLE_NFT_METADATA` | Store NFT metadata in the API (commented out) | off |
+| `BNS_IMPORT_DIR` | Import legacy BNS data when syncing from scratch (commented out) | `/bns-data` |

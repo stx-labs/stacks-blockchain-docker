@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
@@ -114,9 +116,13 @@ func TestFetchResumesPartialFileFromEarlierRun(t *testing.T) {
 	srv, _ := archiveServer(t, data, 0)
 	dest := filepath.Join(t.TempDir(), "file.tar.zst")
 	os.WriteFile(dest, data[:777777], 0o644)
-	got, err := downloader().Fetch(context.Background(), srv.URL+"/file.tar.zst", dest, &Progress{Name: "file", Total: int64(len(data))})
+	prog := &Progress{Name: "file", Total: int64(len(data))}
+	got, err := downloader().Fetch(context.Background(), srv.URL+"/file.tar.zst", dest, prog)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if prog.Resumed.Load() != 777777 {
+		t.Errorf("resumed %d", prog.Resumed.Load())
 	}
 	sum := sha256.Sum256(data)
 	if got != hex.EncodeToString(sum[:]) {
@@ -185,13 +191,18 @@ func TestSegmentedResumesFromPartsRecord(t *testing.T) {
 	}
 	os.WriteFile(dest, partial, 0o644)
 	os.WriteFile(dest+".parts", parts, 0o644)
-	got, err := segmented().Fetch(context.Background(), srv.URL+"/file.tar.zst", dest, &Progress{Name: "file", Total: int64(len(data))})
+	prog := &Progress{Name: "file", Total: int64(len(data))}
+	got, err := segmented().Fetch(context.Background(), srv.URL+"/file.tar.zst", dest, prog)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(data)
 	if got != hex.EncodeToString(sum[:]) {
 		t.Errorf("resumed segmented hash differs")
+	}
+	// The earlier run's chunks count as done, and not as this run's speed (found 2026-11-29)
+	if prog.Resumed.Load() != 300_000 || prog.Done.Load() != int64(len(data)) {
+		t.Errorf("resumed %d, done %d", prog.Resumed.Load(), prog.Done.Load())
 	}
 	if requests.Load() != 7 {
 		t.Errorf("only the 7 missing chunks may be fetched, got %d requests", requests.Load())
@@ -239,5 +250,59 @@ func TestSegmentedPermanentFailureStops(t *testing.T) {
 	_, err := segmented().Fetch(context.Background(), srv.URL+"/f", filepath.Join(t.TempDir(), "f"), &Progress{Name: "f", Total: 1_000_000})
 	if err == nil || !strings.Contains(err.Error(), "403") {
 		t.Errorf("a 403 must stop the download, got %v", err)
+	}
+}
+
+// A resumed file's first report shows this run's speed, not the bytes already there
+func TestReportRateAfterResume(t *testing.T) {
+	p := &Progress{Name: "file", Total: 1 << 30}
+	p.Resumed.Store(500 << 20)
+	p.Done.Store(500<<20 + 10<<20)
+	done := make(chan struct{})
+	r, w, _ := os.Pipe()
+	stdout := os.Stdout
+	os.Stdout = w
+	go func() { time.Sleep(150 * time.Millisecond); close(done) }()
+	Report(done, 100*time.Millisecond, p)
+	os.Stdout = stdout
+	w.Close()
+	out, _ := io.ReadAll(r)
+	if !strings.Contains(string(out), "510.0 MiB / 1.0 GiB  49.8%") || !strings.Contains(string(out), "100.0 MiB/s") {
+		t.Errorf("report: %s", out)
+	}
+}
+
+// The small requests before a download retry like the download (found 2026-12-03: one TLS handshake
+// timeout ended a seed); a 4xx doesn't
+func TestSmallRequestsRetry(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/missing":
+			http.NotFound(w, r)
+		case calls.Add(1) == 1:
+			w.WriteHeader(http.StatusTooManyRequests) // a rate limit passes on a retry
+		case calls.Load() == 2:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case r.Header.Get("Range") != "":
+			w.Header().Set("Content-Range", "bytes 0-0/1234")
+			w.WriteHeader(http.StatusPartialContent)
+		default:
+			fmt.Fprint(w, "listing")
+		}
+	}))
+	defer srv.Close()
+	d := downloader()
+	d.Backoff = time.Millisecond
+	if size, ranges, err := d.RemoteSize(context.Background(), srv.URL+"/a"); err != nil || size != 1234 || !ranges || calls.Load() != 3 {
+		t.Errorf("size probe: %d %v %v after %d calls", size, ranges, err, calls.Load())
+	}
+	calls.Store(0)
+	if body, err := get(context.Background(), d, srv.URL+"/list"); err != nil || body != "listing" || calls.Load() != 3 {
+		t.Errorf("listing: %q %v after %d calls", body, err, calls.Load())
+	}
+	calls.Store(0)
+	if _, err := get(context.Background(), d, srv.URL+"/missing"); err == nil || !errors.Is(err, errPermanent) || calls.Load() != 0 {
+		t.Errorf("a 404 isn't retried: %v after %d calls", err, calls.Load())
 	}
 }

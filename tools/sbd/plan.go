@@ -1,6 +1,7 @@
 package main
 
 import (
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,7 +12,7 @@ import (
 )
 
 // A Plan is what a command does, as steps a user could perform by hand: .env edits and `docker
-// compose` commands (refactor/14 R4). `sbd plan <cmd>` / `--dry-run` prints it, and running the
+// compose` commands. `sbd plan <cmd>` / `--dry-run` prints it, and running the
 // command executes exactly these steps.
 type Plan []Step
 
@@ -21,6 +22,9 @@ type Step struct {
 	SetValue  string   `json:"set_value,omitempty"`  //
 	Docker    []string `json:"docker,omitempty"`     // docker <args>
 	Stdout    string   `json:"stdout,omitempty"`     // redirect docker's stdout to this file (relative to the project)
+	Gzip      bool     `json:"gzip,omitempty"`       // gzip the redirected output
+	List      string   `json:"list,omitempty"`       // list this directory's files and sizes (ls -lh)
+	AppendEnv []string `json:"append_env,omitempty"` // append these lines to .env (commented-out settings)
 	Note      string   `json:"note,omitempty"`       // information for the user; changes nothing
 }
 
@@ -35,12 +39,24 @@ func (s Step) String() string {
 		return "cp sample.env .env"
 	case s.SetKey != "":
 		return fmt.Sprintf("edit .env: %s=%s", s.SetKey, shown(s.SetKey, s.SetValue))
+	case s.List != "":
+		return "ls -lh " + shellQuote(s.List)
+	case len(s.AppendEnv) > 0:
+		var keys []string
+		for _, l := range s.AppendEnv {
+			if m := commentedKeyRe.FindStringSubmatch(l); m != nil {
+				keys = append(keys, m[1])
+			}
+		}
+		return fmt.Sprintf("append to .env, commented out (from sample.env): %s", strings.Join(keys, " "))
 	}
 	parts := []string{"docker"}
 	for _, a := range s.Docker {
 		parts = append(parts, shellQuote(a))
 	}
-	if s.Stdout != "" {
+	if s.Stdout != "" && s.Gzip {
+		parts = append(parts, "|", "gzip", ">", shellQuote(s.Stdout))
+	} else if s.Stdout != "" {
 		parts = append(parts, ">", shellQuote(s.Stdout))
 	}
 	return strings.Join(parts, " ")
@@ -120,23 +136,25 @@ func (p Plan) Execute(dir string, d Docker) (int, error) {
 				backedUp = true
 				fmt.Fprintf(os.Stderr, "sbd: .env: %s=%s%s\n", s.SetKey, shown(s.SetKey, s.SetValue), note)
 			}
-		default:
-			out := io.Writer(os.Stdout)
-			if s.Stdout != "" {
-				path := filepath.Join(dir, s.Stdout)
-				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-					return 1, err
-				}
-				f, err := os.Create(path)
-				if err != nil {
-					return 1, err
-				}
-				defer f.Close()
-				out = f
+		case s.List != "":
+			if err := listFiles(projectPath(dir, s.List)); err != nil {
+				return 1, err
 			}
-			code, err := d.Run(s.Docker, out)
+		case len(s.AppendEnv) > 0:
+			env, err := LoadEnv(filepath.Join(dir, ".env"))
 			if err != nil {
 				return 1, err
+			}
+			env.lines = append(env.lines, s.AppendEnv...)
+			if err := env.Save(!backedUp); err != nil {
+				return 1, err
+			}
+			backedUp = true
+			fmt.Fprintln(os.Stderr, "sbd: .env: added the settings it didn't list yet, commented out (previous .env in .env.save)")
+		default:
+			code, err := runToOutput(dir, s, d)
+			if err != nil {
+				return max(code, 1), err
 			}
 			if code != 0 {
 				return code, fmt.Errorf("`%s` exited %d", s, code)
@@ -144,4 +162,68 @@ func (p Plan) Execute(dir string, d Docker) (int, error) {
 		}
 	}
 	return 0, nil
+}
+
+// runToOutput runs a docker step to stdout, or to its file (gzipped with Gzip). The file is closed
+// before it returns, and a failed flush or close is an error (found by review, 2026-12-08: closing
+// only when the whole plan ended listed the files before their data was written, and lost a full
+// disk's error).
+func runToOutput(dir string, s Step, d Docker) (int, error) {
+	if s.Stdout == "" {
+		return d.Run(s.Docker, os.Stdout)
+	}
+	path := projectPath(dir, s.Stdout)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return 1, err
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		return 1, err
+	}
+	var out io.Writer = f
+	var zw *gzip.Writer
+	if s.Gzip {
+		zw = gzip.NewWriter(f)
+		out = zw
+	}
+	code, runErr := d.Run(s.Docker, out)
+	var closeErr error
+	if zw != nil {
+		closeErr = zw.Close()
+	}
+	if err := f.Close(); closeErr == nil {
+		closeErr = err
+	}
+	if runErr != nil {
+		return 1, runErr
+	}
+	if closeErr != nil {
+		return 1, fmt.Errorf("writing %s: %w", s.Stdout, closeErr)
+	}
+	return code, nil
+}
+
+// projectPath resolves a plan's path: relative ones are in the project dir.
+func projectPath(dir, p string) string {
+	if filepath.IsAbs(p) {
+		return p
+	}
+	return filepath.Join(dir, p)
+}
+
+// listFiles prints each file in dir with its size, and the total.
+func listFiles(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	var total int64
+	for _, e := range entries {
+		if info, err := e.Info(); err == nil && !e.IsDir() {
+			total += info.Size()
+			fmt.Fprintf(os.Stderr, "sbd:   %-48s %s\n", e.Name(), bytesIEC(uint64(info.Size())))
+		}
+	}
+	fmt.Fprintf(os.Stderr, "sbd: %d files, %s in %s\n", len(entries), bytesIEC(uint64(total)), dir)
+	return nil
 }

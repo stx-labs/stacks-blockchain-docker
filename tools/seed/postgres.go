@@ -154,7 +154,7 @@ func RestoreDump(ctx context.Context, dump, pgdata string, pg PG) error {
 	}
 	// pg_restore leaves the planner without statistics, and the API's per-block queries then run on bad
 	// plans until autovacuum has analyzed every large table: on mainnet, 12-15 s per /new_block and a
-	// node falling behind the chain for hours (refactor/15 "Phase 5"). ANALYZE samples, so this takes
+	// node falling behind the chain for hours. ANALYZE samples, so this takes
 	// minutes.
 	fmt.Println("seed: analyzing the restored database (planner statistics)")
 	start := time.Now()

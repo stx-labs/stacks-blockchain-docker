@@ -11,18 +11,35 @@ import (
 )
 
 // migratePlan brings an install from before the compose-first layout up to date without moving any
-// data (refactor/14 §8). It only edits .env and writes a suggestion file; everything else is a note.
+// data. It edits .env and carries a hand-edited Config.toml's settings over; the rest
+// are notes.
 //   - COMPOSE_PROFILES: an old .env has none, and then `docker compose up -d` starts nothing but the
 //     config job. It is set to node,api, plus signer when the old Config.toml had the signer on.
-//   - A hand-edited Config.toml: the config job moves it aside on the next start; `config suggest`
-//     writes Config.overrides.toml.suggested with the user's own settings, for review.
-//   - Settings, containers and data the new layout doesn't use are reported.
+//   - The API and the node RPC stay on every interface, as the old layout published them (no host
+//     address: 0.0.0.0; owner, 2026-11-23): API_BIND_ADDR / RPC_BIND_ADDR are set to 0.0.0.0 unless
+//     .env sets them already. A new install gets 127.0.0.1; sbd doctor warns about either.
+//   - A hand-edited Config.toml: the config job moves it aside on the next start, and `config suggest
+//     --apply` writes the user's own settings to Config.overrides.toml (owner, 2026-11-18: applied, not
+//     left for review; the config check stops a start the node would reject). With overrides of their
+//     own already, it writes Config.overrides.toml.suggested beside them instead.
+//   - A stack still running from the old layout (project compose-files) is stopped first, the node
+//     first with its full shutdown time (owner, 2026-11-18): the new stack can't start beside it.
+//   - Settings sample.env has and .env doesn't mention at all are appended, commented out with their
+//     descriptions (owner, 2026-11-23): an upgraded .env never saw sample.env, so its optional settings
+//     (API_BIND_ADDR, STACKS_P2P_ADDRESS, PROXY_TLS, ...) were only in the docs. Nothing changes until
+//     one is uncommented, and a second run finds them all mentioned.
+//   - Settings and data the new layout doesn't use are reported.
 func migratePlan(c *Ctx, args []string) (Plan, error) {
 	if len(args) > 0 {
 		return nil, usagef("migrate: unexpected argument %q", args[0])
 	}
 	var p Plan
 	note := func(s string) { p = append(p, Step{Note: s}) }
+	if out, err := c.Docker.Output(legacyPSArgs); err == nil && len(bytes.TrimSpace(out)) > 0 {
+		note("the old layout's stack (project compose-files) is running: stopping it, the node first")
+		p = append(p, Step{Docker: []string{"stop", "-t", orDefault(c.Value("STACKS_SHUTDOWN_TIMEOUT"), "1200"), "stacks-blockchain"}},
+			compose("-p", "compose-files", "down"))
+	}
 	if c.Env == nil {
 		p = append(p, Step{CreateEnv: true})
 	}
@@ -36,7 +53,16 @@ func migratePlan(c *Ctx, args []string) (Plan, error) {
 	if _, set := c.envGet("COMPOSE_PROFILES"); !set {
 		profiles := "node,api"
 		note("COMPOSE_PROFILES is missing from .env: without it `docker compose up -d` starts no services")
-		note("the API (3999) and the node RPC (20443) now listen on this host only: to serve the API to other machines, add proxy to COMPOSE_PROFILES (or set API_BIND_ADDR / RPC_BIND_ADDR)")
+		var keep []string
+		for _, k := range []string{"API_BIND_ADDR", "RPC_BIND_ADDR"} {
+			if _, set := c.envGet(k); !set {
+				keep = append(keep, k)
+			}
+		}
+		if len(keep) > 0 {
+			note("the old layout published the API (3999) and the node RPC (20443) on every interface: keeping that. " +
+				"To serve them on this host only, set API_BIND_ADDR / RPC_BIND_ADDR to 127.0.0.1 (the default for new installs)")
+		}
 		if legacy != "" && signerWasOn(legacy) {
 			if key := signerKeyVar(net); strings.TrimSpace(c.Value(key)) != "" {
 				profiles += ",signer"
@@ -45,6 +71,14 @@ func migratePlan(c *Ctx, args []string) (Plan, error) {
 			}
 		}
 		p = append(p, Step{SetKey: "COMPOSE_PROFILES", SetValue: profiles})
+		for _, k := range keep {
+			p = append(p, Step{SetKey: k, SetValue: "0.0.0.0"})
+		}
+	}
+	if c.Env != nil {
+		if lines := newSettings(c, p); len(lines) > 0 {
+			p = append(p, Step{AppendEnv: lines})
+		}
 	}
 	for _, k := range sortedKeys(obsoleteKeys) {
 		if _, set := c.envGet(k); set {
@@ -58,10 +92,11 @@ func migratePlan(c *Ctx, args []string) (Plan, error) {
 	case legacy != "" && errSuggested == nil:
 		note("review conf/" + net + "/Config.overrides.toml.suggested, then rename it to Config.overrides.toml (it holds your settings from " + filepath.Base(legacy) + ")")
 	case legacy != "" && err == nil:
-		note("conf/" + net + "/" + filepath.Base(legacy) + " is a hand-edited config, and Config.overrides.toml exists already: compare them by hand")
-	case legacy != "":
-		note("conf/" + net + "/" + filepath.Base(legacy) + " was edited by hand; Config.toml is generated now. Writing your settings to Config.overrides.toml.suggested for review")
+		note("conf/" + net + "/" + filepath.Base(legacy) + " was edited by hand, and you have a Config.overrides.toml: writing its settings to Config.overrides.toml.suggested to compare with yours")
 		p = append(p, compose("run", "--rm", "config", "suggest"))
+	case legacy != "":
+		note("conf/" + net + "/" + filepath.Base(legacy) + " was edited by hand; Config.toml is generated now. Carrying your settings over to Config.overrides.toml")
+		p = append(p, compose("run", "--rm", "config", "suggest", "--apply"))
 	}
 
 	dataRoot := c.Value("DATA_ROOT")
@@ -74,14 +109,72 @@ func migratePlan(c *Ctx, args []string) (Plan, error) {
 	if fi, err := os.Stat(filepath.Join(dataRoot, net, "event-replay")); err == nil && fi.IsDir() {
 		note(filepath.Join(dataRoot, net, "event-replay") + " is no longer used (event replay was removed); delete it to free the space")
 	}
-	if out, err := c.Docker.Output([]string{"ps", "-q", "--filter", "label=com.docker.compose.project=compose-files"}); err == nil && len(bytes.TrimSpace(out)) > 0 {
-		note("containers from the old compose-files layout are running: stop them before starting this stack: docker stop -t 1200 stacks-blockchain && docker compose -p compose-files down (docs/upgrade.md)")
-	}
 	if len(p) == 0 {
 		note("nothing to migrate")
 	}
 	return p, nil
 }
+
+// newSettings returns what to append to .env: each sample.env setting it doesn't mention, commented
+// out, after the comment lines that describe it in sample.env; nil when there are none. Settings the
+// plan already sets are left out.
+func newSettings(c *Ctx, p Plan) []string {
+	b, err := os.ReadFile(filepath.Join(c.Dir, "sample.env"))
+	if err != nil {
+		return nil
+	}
+	planned := map[string]bool{}
+	for _, s := range p {
+		planned[s.SetKey] = true
+	}
+	var out, desc []string
+	descShown, afterKey := false, false
+	sc := bufio.NewScanner(bytes.NewReader(b))
+	for sc.Scan() {
+		l := strings.TrimRight(sc.Text(), " \t")
+		key := ""
+		if m := envLineRe.FindStringSubmatch(l); m != nil {
+			key, l = m[1], "# "+strings.TrimSpace(l)
+		} else if m := commentedKeyRe.FindStringSubmatch(l); m != nil {
+			key = m[1]
+		}
+		switch {
+		case strings.TrimSpace(l) == "":
+			desc, descShown, afterKey = nil, false, false
+		case key == "":
+			// A description, unless it's only a rule of #s; a new one starts after a setting
+			if afterKey {
+				desc, descShown, afterKey = nil, false, false
+			}
+			if strings.Trim(l, "# ") != "" {
+				desc = append(desc, l)
+			}
+		default:
+			afterKey = true
+			if planned[key] || c.Env.Mentions(key) {
+				continue
+			}
+			if !descShown {
+				if len(out) > 0 {
+					out = append(out, "")
+				}
+				out = append(out, desc...)
+				descShown = true
+			}
+			out = append(out, l)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	head := []string{"", "###############################",
+		"## Added by sbd migrate (" + now().Format("2006-01-02") + "): settings this .env didn't list, from sample.env.",
+		"## All optional and commented out, so nothing changes: uncomment one to use it.", ""}
+	return append(head, out...)
+}
+
+// legacyPSArgs lists the running containers of the old layout, whose compose files lived in compose-files/.
+var legacyPSArgs = []string{"ps", "-q", "--filter", "label=com.docker.compose.project=compose-files"}
 
 // obsoleteKeys are .env settings that nothing reads any more, with what replaced them.
 var obsoleteKeys = map[string]string{
@@ -90,6 +183,9 @@ var obsoleteKeys = map[string]string{
 	"METRICS_BIND_ADDR":         "metrics are published on 127.0.0.1 only; use an SSH tunnel from elsewhere",
 	"MONITORING_BIND":           "Prometheus and Grafana are published on 127.0.0.1 only; use an SSH tunnel from elsewhere",
 	"NGINX_PROXY_PORT":          "the proxy is Caddy now: set PROXY_HTTP_PORT instead",
+	"VERBOSE":                   "manage.sh's output switch; sbd and Compose don't read it",
+	"BTC_RPC_USER":              "a follower needs no Bitcoin RPC credentials; a miner sets burnchain.username in Config.overrides.toml",
+	"BTC_RPC_PASS":              "a follower needs no Bitcoin RPC credentials; a miner sets burnchain.password in Config.overrides.toml",
 }
 
 // envGet reads .env only (not the sample.env fallback): whether a setting is really there.

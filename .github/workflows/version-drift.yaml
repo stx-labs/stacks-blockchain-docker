@@ -1,0 +1,32 @@
+## Read-only version check (owner, 2026-12-03). Reports when stacks-core, stacks-signer or
+## the API has a release newer than sample.env's pins (and its image is published) by failing this
+## workflow, which notifies by the usual "workflow failed" email. It never writes: read-only token, no
+## secrets, no branch pushes, no PRs. Bump the pins by hand: read the release notes (hard forks need
+## the new version before activation), sample.env, tools/sync-upstream-conf.sh, test, signed commit, PR.
+## Daily: stacks-core 4.1.0 (Epoch 4.1) came out about two days before testnet activated it.
+name: Version drift
+
+on:
+  schedule:
+    - cron: "41 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: version-drift
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: sample.env pins vs latest releases
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      ## Pinned by commit (v5.1.0); no other actions run in this workflow
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: tools/check-versions.sh
+        run: tools/check-versions.sh

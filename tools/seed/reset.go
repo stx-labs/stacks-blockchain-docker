@@ -14,7 +14,7 @@ const signerDir = "/data/stacks-signer"
 
 // runReset empties this network's data dirs (chainstate, API database, signer) so the next start
 // syncs from scratch. Run as `docker compose run --rm reset [--yes]` with the stack stopped; it needs
-// no sudo on the host, and it keeps the dirs themselves (they may be mount points, refactor/09 D48).
+// no sudo on the host, and it keeps the dirs themselves (they may be mount points).
 func runReset(ctx context.Context, args []string, getenv func(string) string) error {
 	fs := flag.NewFlagSet("reset", flag.ContinueOnError)
 	yes := fs.Bool("yes", false, "don't ask before deleting (CONFIRM=yes does the same)")

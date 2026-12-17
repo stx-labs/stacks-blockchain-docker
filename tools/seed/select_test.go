@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// A listing shaped like https://archive.hiro.so/mainnet/... on 2026-10-26 (refactor/15 archive inventory)
+// A listing shaped like https://archive.hiro.so/mainnet/... on 2026-10-26
 const mainnetChains = `
 mainnet-stacks-blockchain-4.0.4-20261022.tar.zst mainnet-stacks-blockchain-4.0.4-20261022.sha256
 mainnet-stacks-blockchain-4.0.4-20261023.tar.zst

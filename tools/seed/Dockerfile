@@ -1,7 +1,7 @@
 # The `seed` job image (see main.go). Built FROM THE SAME postgres image as the stack's postgres service
 # (postgres:<POSTGRES_VERSION>-alpine): the restore server builds every index, and text indexes are
 # ordered by the C library's collation. Indexes built on glibc (Debian) and then served by musl (Alpine)
-# are misordered: amcheck failures and a unique index that broke API ingestion (refactor/15 "Phase 3c").
+# are misordered: amcheck failures and a unique index that broke API ingestion.
 # Chainstate archives are extracted with GNU tar + zstd/xz/gzip. musl's tools are about 40% slower than
 # glibc's, which costs nothing overall: extraction runs in parallel with the much longer restore.
 ARG PG_VERSION=17

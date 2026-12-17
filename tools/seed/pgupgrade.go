@@ -19,13 +19,13 @@ import (
 	"time"
 )
 
-// `pg-upgrade` upgrades the API database to the stack's PostgreSQL major (refactor/11 Q9), replacing
+// `pg-upgrade` upgrades the API database to the stack's PostgreSQL major, replacing
 // scripts/postgres-upgrade.sh. Run as `docker compose run --rm pg-upgrade [--yes] [--mode M]` with
 // the stack stopped, after raising POSTGRES_VERSION in .env.
 //
 // It runs pg_upgrade: the new cluster is built with this image's own binaries, the same official
 // postgres:<ver>-alpine image the stack runs, and the old server comes from Alpine's postgresql<old>
-// package (musl on both sides, so text indexes stay valid; refactor/15 "Run 3"). The new cluster is
+// package (musl on both sides, so text indexes stay valid, as tested). The new cluster is
 // built in <data>/.pg-upgrade-staging and swapped in only after pg_upgrade and the statistics rebuild
 // succeed; the data dir itself is kept (it may be a mount point).
 //

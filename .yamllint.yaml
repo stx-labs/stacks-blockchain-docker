@@ -1,0 +1,12 @@
+# yamllint settings, run by .github/ci/lint.sh
+extends: default
+ignore: |
+  persistent-data/
+  refactor/
+rules:
+  document-start: disable
+  ## `on:` in workflows is a key, not a boolean
+  truthy:
+    check-keys: false
+  ## PromQL expressions and one-line shell commands read better unwrapped
+  line-length: disable

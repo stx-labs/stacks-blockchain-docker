@@ -1,0 +1,104 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
+
+// What runs vs what the checkout would start (owner, 2026-12-10). The header names the checkout's commit;
+// the commit a stack was started from isn't recorded anywhere (a compose label with it would recreate
+// every container on each pull). Instead sbd ui asks compose itself: `docker compose up -d --dry-run`
+// changes nothing and reports each container it would recreate, by compose's own rules (comparing
+// `config --hash` with the containers' labels disagreed with them). Also checked:
+//   - the templates and overrides the config job renders from, against stacks-core's start time: a newer
+//     one is a Config.toml the node hasn't loaded yet (.env values reach it through the config job,
+//     which the dry run covers);
+//   - the checkout the containers were started from, when it isn't this one.
+
+var upDryRunArgs = []string{"compose", "--progress", "json", "up", "-d", "--dry-run"}
+
+// oneShot are the jobs `up` runs once; recreating config means the node's settings changed.
+var oneShot = []string{"config", "config-check", "signer-config-check", "build-indexes"}
+
+// driftMsg is the checkout's view: the containers `up` would recreate, and when a template or override
+// last changed.
+type driftMsg struct {
+	recreate   []string // container names
+	settingsAt time.Time
+}
+
+func collectDrift(c *Ctx) driftMsg {
+	var m driftMsg
+	if r, ok := c.Docker.(stderrReader); ok {
+		out, _ := r.Stderr(upDryRunArgs)
+		for _, l := range strings.Split(string(out), "\n") {
+			var ev struct{ ID, Text string }
+			if json.Unmarshal([]byte(l), &ev) == nil && ev.Text == "Recreate" && strings.HasPrefix(ev.ID, "Container ") {
+				if name := strings.TrimPrefix(ev.ID, "Container "); !slices.Contains(m.recreate, name) {
+					m.recreate = append(m.recreate, name)
+				}
+			}
+		}
+	}
+	net := c.Value("NETWORK")
+	// The rendered files too: the config job rewrites them only when their content changes, so a newer
+	// one is a config stacks-core hasn't loaded (e.g. re-rendered by an up that added a profile)
+	for _, f := range []string{"Config.toml.sample", "Config.deployment.toml", "Config.overrides.toml", "Signer.toml.sample",
+		"Signer.overrides.toml", "Config.toml", "Signer.toml"} {
+		if fi, err := os.Stat(filepath.Join(c.Dir, "conf", net, f)); err == nil && fi.ModTime().After(m.settingsAt) {
+			m.settingsAt = fi.ModTime()
+		}
+	}
+	return m
+}
+
+// label reads one label from compose ps's "k=v,k=v" Labels.
+func label(labels, key string) string {
+	for _, kv := range strings.Split(labels, ",") {
+		if k, v, ok := strings.Cut(kv, "="); ok && k == key {
+			return v
+		}
+	}
+	return ""
+}
+
+// driftProblems: a stack started from another checkout, services compose would recreate, and node
+// settings newer than the running node.
+func (m *uiModel) driftProblems(add func(lv int, format string, a ...any)) {
+	var stale []string
+	settings := false
+	// Every container, not only the shown ones: the dashboard hides the one-shot jobs, config included
+	for _, s := range m.svcs {
+		if dir := label(s.Labels, "com.docker.compose.project.working_dir"); s.State == "running" && dir != "" && m.c.Dir != "" &&
+			filepath.Clean(dir) != filepath.Clean(m.c.Dir) {
+			add(lvWarn, "the stack was started from another checkout: %s", dir)
+			return
+		}
+		if !slices.Contains(m.drift.recreate, s.Name) {
+			continue
+		}
+		switch {
+		case s.Service == "config":
+			settings = true
+		case slices.Contains(oneShot, s.Service), s.State != "running":
+		default:
+			stale = append(stale, s.Service)
+		}
+	}
+	if len(stale) > 0 {
+		slices.Sort(stale)
+		add(lvWarn, "started from an older configuration: %s (sbd restart to apply)", strings.Join(stale, ", "))
+	}
+	for _, s := range m.shownServices() {
+		if s.Service == "stacks-blockchain" && s.State == "running" && !s.Started.IsZero() && m.drift.settingsAt.After(s.Started) {
+			settings = true
+		}
+	}
+	if settings {
+		add(lvWarn, "stacks-core's settings changed since it started: sbd restart to apply")
+	}
+}

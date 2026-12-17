@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Env is the project's .env: the only place settings live (refactor/14 R2). Compose reads the same
+// Env is the project's .env: the only place settings live. Compose reads the same
 // file, so sbd parses the subset of the dotenv format Compose accepts and edits it line by line,
 // keeping comments, order and unrelated lines exactly as they were.
 type Env struct {
@@ -28,6 +28,35 @@ func LoadEnv(path string) (*Env, error) {
 		lines = nil
 	}
 	return &Env{Path: path, lines: lines}, nil
+}
+
+// commentedKeyRe matches a commented-out setting, as sample.env shows optional ones: `# KEY=value`.
+var commentedKeyRe = regexp.MustCompile(`^\s*#\s*([A-Z_][A-Z0-9_]*)=`)
+
+// Mentions reports whether key is in the file at all: set, or commented out.
+func (e *Env) Mentions(key string) bool {
+	for _, l := range e.lines {
+		if m := envLineRe.FindStringSubmatch(l); m != nil && m[1] == key {
+			return true
+		}
+		if m := commentedKeyRe.FindStringSubmatch(l); m != nil && m[1] == key {
+			return true
+		}
+	}
+	return false
+}
+
+// Keys returns the keys assigned in the file, in order, each once.
+func (e *Env) Keys() []string {
+	var keys []string
+	seen := map[string]bool{}
+	for _, l := range e.lines {
+		if m := envLineRe.FindStringSubmatch(l); m != nil && !seen[m[1]] {
+			seen[m[1]] = true
+			keys = append(keys, m[1])
+		}
+	}
+	return keys
 }
 
 // Get returns the value of the last assignment of key (as Compose does), and whether there is one.
@@ -57,8 +86,8 @@ func (e *Env) Set(key, value string) bool {
 	return true
 }
 
-// Save writes the file. With backup, it first copies the current file to .env.save (refactor/11
-// §A.11); a command that makes several edits backs up once, so .env.save is the state before it.
+// Save writes the file. With backup, it first copies the current file to .env.save; a command that
+// makes several edits backs up once, so .env.save is the state before it.
 func (e *Env) Save(backup bool) error {
 	if old, err := os.ReadFile(e.Path); err == nil && backup {
 		if err := os.WriteFile(e.Path+".save", old, 0o600); err != nil {

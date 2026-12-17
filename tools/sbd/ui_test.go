@@ -15,6 +15,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestParseStatsLine(t *testing.T) {
@@ -122,18 +123,20 @@ func TestSyncStatus(t *testing.T) {
 
 func TestFetchChain(t *testing.T) {
 	now := time.Now().Unix()
-	stackerSetCalls := 0
+	stackerSetCalls, poxCalls, neighborCalls := 0, 0, 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v2/info":
 			fmt.Fprint(w, `{"stacks_tip_height":9449931,"burn_block_height":975206}`)
 		case "/v2/neighbors":
+			neighborCalls++
 			fmt.Fprint(w, `{"sample":[{},{}],"inbound":[],"outbound":[{},{},{}]}`)
 		case "/extended/v2/blocks":
 			fmt.Fprintf(w, `{"results":[{"height":9449930,"block_time":%d}]}`, now-12)
 		case "/extended/v2/burn-blocks":
 			fmt.Fprintf(w, `{"results":[{"burn_block_time":%d}]}`, now-600)
 		case "/v2/pox":
+			poxCalls++
 			fmt.Fprint(w, `{"min_amount_ustx":50000000000,"current_cycle":{"id":147,"stacked_ustx":513912288333589},"next_cycle":{"id":148,"stacked_ustx":453050307071976,"blocks_until_prepare_phase":1534,"blocks_until_reward_phase":1634}}`)
 		case "/v3/stacker_set/147":
 			stackerSetCalls++
@@ -146,7 +149,7 @@ func TestFetchChain(t *testing.T) {
 	}))
 	defer srv.Close()
 	signers := map[int64]int{}
-	ci := fetchChain(srv.Client(), srv.URL, srv.URL, "", signers)
+	ci := fetchChain(srv.Client(), srv.URL, srv.URL, "", signers, chainOpts{Pox: true, Neighbors: true})
 	if ci.NodeErr != "" || ci.APIErr != "" || ci.Tip != 9449931 || ci.Burn != 975206 || ci.PeersOut != 3 ||
 		ci.APITip != 9449930 || ci.BlockTime.Unix() != now-12 || ci.BurnTime.Unix() != now-600 || ci.RefSet {
 		t.Fatalf("got %+v", ci)
@@ -154,18 +157,31 @@ func TestFetchChain(t *testing.T) {
 	if ci.Pox == nil || ci.Pox.Current.ID != 147 || ci.Pox.Next.UntilReward != 1634 || ci.Signers != 3 || ci.Signatures != 27 {
 		t.Fatalf("pox/signers: %+v %+v", ci.Pox, ci)
 	}
+	// While the node is behind, PoX isn't asked for: it would log an ERRO per request
+	poxBefore := poxCalls
+	if ci := fetchChain(srv.Client(), srv.URL, srv.URL, "", signers, chainOpts{Neighbors: true}); ci.Pox != nil || !ci.PoxSkipped || poxCalls != poxBefore || ci.Tip != 9449931 {
+		t.Errorf("behind: pox %v skipped %v calls %d->%d", ci.Pox, ci.PoxSkipped, poxBefore, poxCalls)
+	}
+	// At the same Bitcoin height as the last PoX fetch, PoX isn't asked again; without Neighbors, no peers
+	if ci := fetchChain(srv.Client(), srv.URL, srv.URL, "", signers, chainOpts{Pox: true, PoxBurn: 975206}); ci.PoxFetched || ci.PeersFetched || poxCalls != poxBefore || neighborCalls != 2 {
+		t.Errorf("same burn height: pox fetched %v, peers fetched %v, pox calls %d->%d, neighbor calls %d", ci.PoxFetched, ci.PeersFetched, poxBefore, poxCalls, neighborCalls)
+	}
+	// A new Bitcoin block: PoX again
+	if ci := fetchChain(srv.Client(), srv.URL, srv.URL, "", signers, chainOpts{Pox: true, PoxBurn: 975205}); !ci.PoxFetched || poxCalls != poxBefore+1 {
+		t.Errorf("new burn height: pox fetched %v, calls %d->%d", ci.PoxFetched, poxBefore, poxCalls)
+	}
 	// The signer set is fetched once per cycle
-	fetchChain(srv.Client(), srv.URL, srv.URL, "", signers)
+	fetchChain(srv.Client(), srv.URL, srv.URL, "", signers, chainOpts{Pox: true, Neighbors: true})
 	if stackerSetCalls != 1 {
 		t.Errorf("stacker set fetched %d times", stackerSetCalls)
 	}
 	closed := httptest.NewServer(http.NotFoundHandler())
 	closed.Close()
-	ci = fetchChain(srv.Client(), closed.URL, srv.URL+"/nope", "", signers)
+	ci = fetchChain(srv.Client(), closed.URL, srv.URL+"/nope", "", signers, chainOpts{Pox: true, Neighbors: true})
 	if ci.NodeErr != "connection refused" || ci.APIErr != "404 Not Found" || ci.Pox != nil || ci.Signatures != -1 {
 		t.Errorf("errors: node %q, api %q", ci.NodeErr, ci.APIErr)
 	}
-	ci = fetchChain(srv.Client(), "", srv.URL, srv.URL+"/", signers)
+	ci = fetchChain(srv.Client(), "", srv.URL, srv.URL+"/", signers, chainOpts{Pox: true, Neighbors: true})
 	if ci.NodeErr != "not reachable" || !ci.RefSet || ci.RefTip != 9449931 {
 		t.Fatalf("without the node, with a reference: %+v", ci)
 	}
@@ -238,6 +254,9 @@ func TestFormat(t *testing.T) {
 			t.Errorf("shortDur(%v) = %q", d, got)
 		}
 	}
+	if got := ofIEC(4397<<30/10, 4998<<30/10, "free"); got != "439.7 free of 499.8 GiB" || ofIEC(512, 900, "used") != "512 used of 900 B" {
+		t.Errorf("ofIEC: %q", got)
+	}
 	if bytesIEC(3<<30+100<<20) != "3.1 GiB" || bytesIEC(512) != "512 B" || rate(2.4e6) != "2.4M" || rate(812e3) != "812k" {
 		t.Error("sizes")
 	}
@@ -265,7 +284,7 @@ func uiFixture(t *testing.T) *uiModel {
 	m.chain = chainInfo{Tip: 9449931, Burn: 975206, PeersOut: 6, APITip: 9449931, BlockTime: now.Add(-12 * time.Second), BurnTime: now.Add(-28 * time.Minute),
 		Pox: pox, Signers: 35, Signatures: 27}
 	m.chainAt = now
-	m.host = hostInfo{Disks: []diskFree{{"data", 1300 << 30}}, Load: "1.80 1.50 1.20", MemTotal: 64 << 30, MemAvail: 30 << 30}
+	m.host = hostInfo{Disks: []diskFree{{"disk", 1300 << 30, 2000 << 30}}, Load: "1.80 1.50 1.20", MemTotal: 64 << 30, MemAvail: 30 << 30}
 	for i := range 20 {
 		m.cpuHist.add(float64(40 + i))
 		m.tipHist.add(float64(9449900 + i*2))
@@ -306,10 +325,17 @@ func TestRenderFits(t *testing.T) {
 	}
 	m.w, m.h = 80, 24
 	out := m.render()
+	plain := ansi.Strip(out)
+	// The disk and memory shares are coloured: compare their text without the colour codes
+	for _, want := range []string{"disk    35% used · 1.3 free of 2.0 TiB", "memory  53% used · 34.0 of 64.0 GiB"} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("80x24 view lacks %q:\n%s", want, plain)
+		}
+	}
 	for _, want := range []string{"sbd ui · mainnet · node,api,monitoring", "stacks-blockchain ", "healthy", "3.0 GiB", "42.0M/118.0M",
-		"9,449,931", "synced ✔ latest block 12s ago", "block 28m00s ago", "lag 0", "6 out, 0 in", "data 1.3 TiB", "q quit",
+		"9,449,931", "synced ✔ latest block 12s ago", "block 28m00s ago", "lag 0", "6 out, 0 in", "q quit",
 		"── PROBLEMS", "stacks-signer exited with code 1", "cycle   147, reward phase · 148 starts in 1,634 blocks (~11d8h)",
-		"stacked 513.9M STX · 148 so far 453.1M STX · minimum 50,000 STX", "signed  27 signatures on block 9,449,931 (35 signers in cycle 147)"} {
+		"stacked 513.9M STX now · 453.1M so far for cycle 148 · min to stack 50,000 STX", "signed  27 signatures on block 9,449,931 (35 signers in cycle 147)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("80x24 view lacks %q:\n%s", want, out)
 		}
@@ -384,7 +410,7 @@ func TestKeys(t *testing.T) {
 }
 
 func TestActionsAreCLICommands(t *testing.T) {
-	// Every dashboard action is an sbd command that has a plan (refactor/13 acceptance 4)
+	// Every dashboard action is an sbd command that has a plan
 	for key, args := range actions {
 		if cmd := lookup(args[0]); cmd == nil || cmd.Plan == nil {
 			t.Errorf("%s: sbd %v is not a planned command", key, args)
@@ -442,11 +468,46 @@ func TestProblems(t *testing.T) {
 	m.svcs[2].Started = m.now.Add(-2 * time.Minute)
 	got := texts()
 	for _, want := range []string{"the node has no peers", "stacks-blockchain restarted 2m00s ago (1 restarts)", "behind: latest block 20m00s old",
-		"the API is 120 blocks behind the node", "no new Bitcoin block for 3h00m"} {
+		"the API is 120 blocks behind the node"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("lacks %q: %s", want, got)
 		}
 	}
+	// A catch-up isn't a Bitcoin problem: the burn check only applies at the tip
+	m2 := uiFixture(t)
+	m2.svcs = m2.svcs[:5]
+	m2.chain.BlockTime, m2.chain.BurnTime = m2.now.Add(-30*24*time.Hour), m2.now.Add(-30*24*time.Hour)
+	var got2 []string
+	for _, p := range m2.problems() {
+		got2 = append(got2, p.text)
+	}
+	if got := strings.Join(got2, " | "); strings.Contains(got, "Bitcoin") || !strings.Contains(got, "behind") {
+		t.Errorf("catching up: %s", got)
+	}
+	// But behind because the Bitcoin height stopped moving: a stalled peer, warned about (found by
+	// review, 2026-12-08). Moving 10 minutes ago is a normal Bitcoin gap
+	for _, tc := range []struct {
+		since time.Duration
+		warn  bool
+	}{{3 * time.Hour, true}, {10 * time.Minute, false}} {
+		m2.lastBurn, m2.burnSince = m2.chain.Burn, m2.now.Add(-tc.since)
+		got2 = nil
+		for _, p := range m2.problems() {
+			got2 = append(got2, p.text)
+		}
+		if got := strings.Join(got2, " | "); strings.Contains(got, "no new Bitcoin block") != tc.warn {
+			t.Errorf("behind, Bitcoin height unchanged for %s: %s", tc.since, got)
+		}
+	}
+	if strings.Contains(got, "Bitcoin") {
+		t.Errorf("behind, so no Bitcoin check: %s", got)
+	}
+	// At the tip, a Bitcoin chain stalled for 3 h is a problem
+	m.chain.BlockTime = m.now.Add(-10 * time.Second)
+	if got := texts(); !strings.Contains(got, "no new Bitcoin block for 3h00m") {
+		t.Errorf("at the tip, stalled Bitcoin: %s", got)
+	}
+	m.chain.BlockTime = m.now.Add(-20 * time.Minute)
 	if !strings.HasPrefix(got, "the node has no peers") {
 		t.Errorf("errors don't come first: %s", got)
 	}
@@ -558,5 +619,189 @@ func TestSignerProblems(t *testing.T) {
 	m.signer.Err = "connection refused"
 	if got := texts(m); !strings.Contains(got, "the signer's metrics don't answer: connection refused") {
 		t.Errorf("metrics down: %s", got)
+	}
+}
+
+func TestBlockBuckets(t *testing.T) {
+	// 10 min of samples every 5 s: 2 blocks a minute, then a 5-minute stall (60 samples each half)
+	var tips []float64
+	h := 100.0
+	for i := range 120 {
+		if i < 60 && i%6 == 0 {
+			h++
+		}
+		tips = append(tips, h)
+	}
+	// Counted back from the newest sample: the last two bars are the stall
+	b := blockBuckets(tips, 30)
+	if fmt.Sprint(b) != "[5 0 0]" {
+		t.Errorf("buckets %v", b)
+	}
+	if got := sparkline0(b, 24); got != "█▁▁" {
+		t.Errorf("sparkline0 %q", got)
+	}
+	// A full hour: 24 bars, and a block in the newest sample shows in the last bar (found by review,
+	// 2026-12-08: counted from the oldest, 23 bars and never the newest 2.5 minutes)
+	hour := make([]float64, histLen)
+	hour[histLen-1] = 1
+	if b := blockBuckets(hour, 30); len(b) != 24 || b[23] != 1 {
+		t.Errorf("a full hour: %d bars, last %v", len(b), b[len(b)-1])
+	}
+	if b := meanBuckets(hour, 30); len(b) != 24 || b[23] != 1.0/30 {
+		t.Errorf("a full hour of means: %d bars, last %v", len(b), b[len(b)-1])
+	}
+	if blockBuckets(tips[:30], 30) != nil {
+		t.Error("an incomplete bucket is drawn")
+	}
+}
+
+// Both HOST graphs are the last hour in bars of 2.5 min and always the same width (owner, 2026-11-16)
+func TestHostGraphsAlign(t *testing.T) {
+	m := uiFixture(t)
+	m.cpuHist, m.tipHist = newRing(histLen), newRing(histLen)
+	for i := range 100 { // a little over 8 min: 3 complete bars
+		m.cpuHist.add(float64(40 + i%20))
+		m.tipHist.add(float64(1000 + i/2))
+	}
+	if got := len(meanBuckets(m.cpuHist.values(), blockBucket)); got != 3 {
+		t.Errorf("cpu bars %d", got)
+	}
+	var widths []int
+	for _, l := range m.hostLines() {
+		if f := strings.Fields(ansi.Strip(l)); len(f) > 1 && (f[0] == "cpu" || f[0] == "blocks") {
+			widths = append(widths, len([]rune(f[1])))
+		}
+	}
+	if len(widths) != 2 || widths[0] != graphWidth || widths[1] != graphWidth {
+		t.Errorf("graph widths %v, want both %d", widths, graphWidth)
+	}
+}
+
+// The share used, coloured from 85% and 95% (owner, 2026-12-03)
+func TestUsedPct(t *testing.T) {
+	for _, tc := range []struct {
+		used, whole uint64
+		pct, lv     int
+	}{{0, 0, 0, lvOK}, {12, 100, 12, lvOK}, {849, 1000, 84, lvOK}, {85, 100, 85, lvWarn}, {949, 1000, 94, lvWarn}, {95, 100, 95, lvBad}, {100, 100, 100, lvBad}} {
+		if pct, lv := usedPct(tc.used, tc.whole); pct != tc.pct || lv != tc.lv {
+			t.Errorf("usedPct(%d, %d) = %d, %d; want %d, %d", tc.used, tc.whole, pct, lv, tc.pct, tc.lv)
+		}
+	}
+}
+
+// PoX is asked once per Bitcoin block, answered or not
+func TestPoxAskedOncePerBitcoinBlock(t *testing.T) {
+	var a poxAsked
+	if !a.due(975206) {
+		t.Error("never asked: due")
+	}
+	a.at(975206)
+	if a.due(975206) {
+		t.Error("asked at this Bitcoin block (even if it failed): not again")
+	}
+	if !a.due(975207) || a.due(0) {
+		t.Error("a new Bitcoin block: due; no height yet: not")
+	}
+}
+
+// The commit the stack runs from, and a warning when sbd was built from another (owner, 2026-12-10)
+func TestCommits(t *testing.T) {
+	for v, want := range map[string]string{
+		"v0.1.0-rc2-97-g51aac3f": "51aac3f", "v0.1.0-rc2-97-g51aac3f-dirty": "51aac3f",
+		"51aac3f": "51aac3f", "v0.1.0": "", "dev": "", "v1.0.0-gamma": "",
+	} {
+		if got := buildCommit(v); got != want {
+			t.Errorf("buildCommit(%q) = %q, want %q", v, got, want)
+		}
+	}
+	if !sameCommit("51aac3f", "51aac3fd") || sameCommit("51aac3f", "1a2b3c4") {
+		t.Error("sameCommit")
+	}
+	m := uiFixture(t)
+	m.w, m.h = 100, 30
+	m.repo, m.build = "51aac3f", "51aac3f"
+	out := ansi.Strip(m.render())
+	if !strings.Contains(out, "sbd ui · mainnet · node,api,monitoring · checkout 51aac3f") || strings.Contains(out, "build-sbd") {
+		t.Errorf("same commit: the hash, no warning:\n%s", out)
+	}
+	m.build = "1a2b3c4"
+	if out := ansi.Strip(m.render()); !strings.Contains(out, "sbd was built from 1a2b3c4, the checkout is at 51aac3f: ./scripts/build-sbd.sh") {
+		t.Errorf("another commit: a warning:\n%s", out)
+	}
+	m.repo = "" // no git: sbd's own commit
+	if out := ansi.Strip(m.render()); !strings.Contains(out, "· sbd 1a2b3c4") || strings.Contains(out, "build-sbd") {
+		t.Errorf("without git:\n%s", out)
+	}
+}
+
+// What runs vs what the checkout would start (owner, 2026-12-10)
+func TestDrift(t *testing.T) {
+	m := uiFixture(t)
+	m.c.Dir = "/srv/stacks"
+	problems := func() string {
+		var p []string
+		for _, x := range m.problems() {
+			p = append(p, x.text)
+		}
+		return strings.Join(p, " | ")
+	}
+	node, api := -1, -1
+	for i, s := range m.svcs {
+		switch s.Service {
+		case "stacks-blockchain":
+			node = i
+		case "stacks-blockchain-api":
+			api = i
+		}
+		m.svcs[i].Labels = "com.docker.compose.project.working_dir=/srv/stacks"
+	}
+	m.svcs = append(m.svcs, uiService{psRow: psRow{Service: "config", Name: "x-config-1", State: "exited",
+		Labels: "com.docker.compose.project.working_dir=/srv/stacks"}})
+	if got := problems(); strings.Contains(got, "older configuration") || strings.Contains(got, "settings changed") || strings.Contains(got, "another checkout") {
+		t.Errorf("all current: %s", got)
+	}
+	// compose would recreate the API: its configuration changed since it started
+	m.drift.recreate = []string{m.svcs[api].Name}
+	if got := problems(); !strings.Contains(got, "started from an older configuration: stacks-blockchain-api (sbd restart to apply)") {
+		t.Errorf("a changed config: %s", got)
+	}
+	// compose would recreate the config job: .env values it renders from changed
+	m.drift.recreate = []string{"x-config-1"}
+	if got := problems(); !strings.Contains(got, "stacks-core's settings changed since it started") || strings.Contains(got, "older configuration") {
+		t.Errorf("config job: %s", got)
+	}
+	m.drift.recreate = nil
+	// A template or override newer than the running node
+	m.drift.settingsAt = m.svcs[node].Started.Add(time.Hour)
+	if got := problems(); !strings.Contains(got, "stacks-core's settings changed since it started") {
+		t.Errorf("newer settings: %s", got)
+	}
+	m.drift.settingsAt = m.svcs[node].Started.Add(-time.Hour)
+	// Started from another checkout: said once, instead of the rest
+	m.svcs[node].Labels = "com.docker.compose.project.working_dir=/srv/other"
+	if got := problems(); !strings.Contains(got, "the stack was started from another checkout: /srv/other") {
+		t.Errorf("another checkout: %s", got)
+	}
+}
+
+// The dry run's JSON progress lines name the containers compose would recreate
+type dryRunDocker struct {
+	fakeDocker
+	stderr string
+}
+
+func (d *dryRunDocker) Stderr([]string) ([]byte, error) { return []byte(d.stderr), nil }
+
+func TestCollectDrift(t *testing.T) {
+	d := &dryRunDocker{stderr: `{"id":"Image x Building","text":"Building"}
+{"id":"Container stacks-blockchain-docker-config-1","status":"Working","text":"Recreate"}
+{"id":"Container stacks-blockchain-docker-config-1","status":"Done","text":"Recreated"}
+{"id":"Container stacks-blockchain-api","status":"Working","text":"Recreate"}
+{"id":"Container postgres","status":"Working","text":"Running"}
+not json
+`}
+	got := collectDrift(&Ctx{Docker: d, Env: mustParse(t, "NETWORK=mainnet\n")})
+	if strings.Join(got.recreate, ",") != "stacks-blockchain-docker-config-1,stacks-blockchain-api" {
+		t.Errorf("recreate %v", got.recreate)
 	}
 }

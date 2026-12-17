@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Render Config.toml / Signer.toml with the compose `config` job (in a temp copy of the repo), then
 # validate each rendered file with `check-config` from the images pinned in sample.env, for every
-# profile set that changes the output. Would have caught D50 (testnet config rejected by the node).
+# profile set that changes the output. Would have caught an outdated testnet template the node rejected.
 #
 # Usage: .github/ci/check-config.sh [network ...]   (default: mainnet testnet)
 set -euo pipefail

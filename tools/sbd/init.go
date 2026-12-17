@@ -19,7 +19,7 @@ import (
 	"golang.org/x/term"
 )
 
-// `sbd init`: first-time setup (refactor/13 §1; owner, 2026-11-05: "init", still needed). It asks for
+// `sbd init`: first-time setup (owner, 2026-11-05: "init", still needed). It asks for
 // the network, the services and their settings, shows every change, and writes .env (and nothing
 // else: everything it does can be done by editing .env by hand). Secrets it can choose itself are
 // generated instead of left at their sample defaults. Non-interactive: --from answers.env (KEY=VALUE,
@@ -42,10 +42,57 @@ type Prompter interface {
 }
 
 type termPrompter struct {
-	in  *bufio.Reader
-	out io.Writer
-	fd  int
-	tty bool
+	in    *bufio.Reader
+	out   io.Writer
+	fd    int
+	tty   bool
+	color bool // stdout is a terminal, NO_COLOR unset, TERM not dumb (useColor)
+}
+
+func (p *termPrompter) style(s string, codes ...string) string { return paint(p.color, s, codes...) }
+
+// boldText makes s bold except for text in parentheses, which stays plain (owner, 2026-11-29):
+// the question stands out, its explanation doesn't.
+func (p *termPrompter) boldText(s string) string {
+	if !p.color {
+		return s
+	}
+	var b, run strings.Builder
+	depth := 0
+	flush := func(bold bool) {
+		if bold {
+			b.WriteString(p.style(run.String(), ansiBold))
+		} else {
+			b.WriteString(run.String())
+		}
+		run.Reset()
+	}
+	for _, r := range s {
+		switch {
+		case r == '(':
+			if depth == 0 {
+				flush(true)
+			}
+			depth++
+		case r == ')' && depth > 0:
+			run.WriteRune(r)
+			if depth--; depth == 0 {
+				flush(false)
+			}
+			continue
+		}
+		run.WriteRune(r)
+	}
+	flush(depth == 0)
+	return b.String()
+}
+
+// question renders "q [def]: " with the question bold and the default cyan.
+func (p *termPrompter) question(q, def string) string {
+	if def == "" {
+		return p.boldText(q) + ": "
+	}
+	return p.boldText(q) + " " + p.style("["+def+"]", ansiCyan) + ": "
 }
 
 func (p *termPrompter) line() string {
@@ -54,11 +101,7 @@ func (p *termPrompter) line() string {
 }
 
 func (p *termPrompter) Ask(q, def string) string {
-	if def != "" {
-		fmt.Fprintf(p.out, "%s [%s]: ", q, def)
-	} else {
-		fmt.Fprintf(p.out, "%s: ", q)
-	}
+	fmt.Fprint(p.out, p.question(q, def))
 	if v := p.line(); v != "" {
 		return v
 	}
@@ -66,7 +109,7 @@ func (p *termPrompter) Ask(q, def string) string {
 }
 
 func (p *termPrompter) Secret(q string) string {
-	fmt.Fprintf(p.out, "%s: ", q)
+	fmt.Fprint(p.out, p.question(q, ""))
 	if p.tty {
 		b, err := term.ReadPassword(p.fd)
 		fmt.Fprintln(p.out)
@@ -83,7 +126,7 @@ func (p *termPrompter) Confirm(q string, def bool) bool {
 		d = "Y/n"
 	}
 	for {
-		fmt.Fprintf(p.out, "%s [%s]: ", q, d)
+		fmt.Fprint(p.out, p.question(q, d))
 		switch strings.ToLower(p.line()) {
 		case "":
 			return def
@@ -95,7 +138,33 @@ func (p *termPrompter) Confirm(q string, def bool) bool {
 	}
 }
 
-func (p *termPrompter) Say(format string, a ...any) { fmt.Fprintf(p.out, format+"\n", a...) }
+// Say styles init's own lines by their shape: headers (unindented) bold, warnings yellow, failures red,
+// a peer that answers green, other indented notes dim; the values in "Changes to .env" stay plain.
+func (p *termPrompter) Say(format string, a ...any) {
+	s := fmt.Sprintf(format, a...)
+	if !p.color {
+		fmt.Fprintln(p.out, s)
+		return
+	}
+	lead := len(s) - len(strings.TrimLeft(s, "\n"))
+	body := s[lead:]
+	t := strings.TrimSpace(body)
+	switch {
+	case body == "":
+	case strings.HasPrefix(t, "FAIL"):
+		body = p.style(body, ansiRed)
+	case strings.HasPrefix(t, "WARNING") || strings.HasPrefix(t, "WARN") || strings.HasPrefix(t, "Follow your own Bitcoin node"):
+		body = p.style(body, ansiYellow)
+	case strings.Contains(t, " answers: "):
+		body = p.style(body, ansiGreen)
+	case !strings.HasPrefix(body, " "):
+		body = p.boldText(body)
+	case envLineRe.MatchString(t) || strings.HasPrefix(t, "sbd env get") || strings.HasPrefix(t, "(created"):
+	default:
+		body = p.style(body, ansiDim)
+	}
+	fmt.Fprintln(p.out, s[:lead]+body)
+}
 
 type defaultsPrompter struct{ out io.Writer }
 
@@ -173,7 +242,8 @@ func initRun(c *Ctx, args []string) (int, error) {
 	case c.Yes || (*from != "" && !tty):
 		p = defaultsPrompter{out: c.Out}
 	case tty:
-		p = &termPrompter{in: bufio.NewReader(os.Stdin), out: c.Out, fd: fd, tty: true}
+		p = &termPrompter{in: bufio.NewReader(os.Stdin), out: c.Out, fd: fd, tty: true,
+			color: colorOut(c.Out)}
 	default:
 		return 2, usagef("init asks questions: run it in a terminal, or pass --yes (defaults) and/or --from answers.env")
 	}
@@ -214,30 +284,47 @@ func runInit(c *Ctx, p Prompter, answers map[string]string, start bool) (int, er
 	}
 	net := st.get("NETWORK")
 
-	// 3. Services: the node and the API always; the rest optional
+	// 3. Services: the node and the API always; the rest optional. Each follow-up comes straight after its
+	// own question (owner, 2026-11-29: the signer's details came after the proxy and monitoring questions)
 	current := List(st.get("COMPOSE_PROFILES"))
 	profiles := []string{"node", "api"}
-	if v, ok := answers["COMPOSE_PROFILES"]; ok {
-		if err := checkProfiles(List(v)); err != nil {
-			return 2, err
-		}
-		profiles = List(v)
-	} else {
-		if p.Confirm("Run a signer? (needs a registered signer key; see below)", slices.Contains(current, "signer")) {
-			profiles = append(profiles, "signer")
-		}
-		if p.Confirm("Serve the API to other machines through the proxy (HTTP on port 80; HTTPS is the next question)?", slices.Contains(current, "proxy")) {
-			profiles = append(profiles, "proxy")
-		}
-		if p.Confirm("Run monitoring (Prometheus and Grafana, on this host only)?", slices.Contains(current, "monitoring")) {
-			profiles = append(profiles, "monitoring")
-		}
-	}
-	st.set("COMPOSE_PROFILES", strings.Join(profiles, ","))
 
+	// 3a. Signer: only when asked for, with what it implies
+	signerFollowUp := func() error {
+		keyVar := signerKeyVar(net)
+		key := st.get(keyVar)
+		if v, ok := answers[keyVar]; ok {
+			key = v
+		}
+		if !signerKeyRe.MatchString(key) {
+			if _, ok := answers[keyVar]; ok || isDefaults(p) {
+				return usagef("%s must be a 64-character hex private key (optionally ending in 01)", keyVar)
+			}
+			p.Say(`  A signer:
+    - changes the node's config (stacker = true, and an event observer for the signer);
+    - becomes a liveness dependency: the node waits on it, so a stopped signer stalls the node;
+    - signs only with a key registered on chain through stacking (stacked or delegated STX);
+    - keeps the key in .env and Signer.toml: back it up, and never use it on a second signer;
+    - can sign only once the node is at the tip, and should be monitored (it affects the network).`)
+			if !p.Confirm("Continue with the signer?", true) {
+				profiles = slices.DeleteFunc(profiles, func(s string) bool { return s == "signer" })
+			} else {
+				for !signerKeyRe.MatchString(key) {
+					if key != "" {
+						p.Say("  not a 64-character hex key (optionally ending in 01)")
+					}
+					key = p.Secret("Signer private key (hex, not shown)")
+				}
+			}
+		}
+		if slices.Contains(profiles, "signer") {
+			st.set(keyVar, key)
+		}
+		return nil
+	}
 	// 3b. The proxy's HTTPS (owner, 2026-11-13): HTTP only unless asked for. A domain gets a Let's Encrypt
 	// certificate, which needs the name to point here and ports 80/443 reachable; none, a self-signed one
-	if slices.Contains(profiles, "proxy") {
+	httpsFollowUp := func() {
 		if v, ok := answers["PROXY_TLS"]; ok {
 			st.set("PROXY_TLS", v)
 			if d, ok := answers["PROXY_DOMAIN"]; ok {
@@ -265,39 +352,38 @@ func runInit(c *Ctx, p Prompter, answers map[string]string, start bool) (int, er
 		}
 	}
 
-	// 4. Signer: only when asked for, with what it implies
-	if slices.Contains(profiles, "signer") {
-		keyVar := signerKeyVar(net)
-		key := st.get(keyVar)
-		if v, ok := answers[keyVar]; ok {
-			key = v
+	if v, ok := answers["COMPOSE_PROFILES"]; ok {
+		if err := checkProfiles(List(v)); err != nil {
+			return 2, err
 		}
-		if !signerKeyRe.MatchString(key) {
-			if _, ok := answers[keyVar]; ok || isDefaults(p) {
-				return 2, usagef("%s must be a 64-character hex private key (optionally ending in 01)", keyVar)
-			}
-			p.Say(`  A signer:
-    - changes the node's config (stacker = true, and an event observer for the signer);
-    - becomes a liveness dependency: the node waits on it, so a stopped signer stalls the node;
-    - signs only with a key registered on chain through stacking (stacked or delegated STX);
-    - keeps the key in .env and Signer.toml: back it up, and never use it on a second signer;
-    - can sign only once the node is at the tip, and should be monitored (it affects the network).`)
-			if !p.Confirm("Continue with the signer?", true) {
-				profiles = slices.DeleteFunc(profiles, func(s string) bool { return s == "signer" })
-				st.set("COMPOSE_PROFILES", strings.Join(profiles, ","))
-			} else {
-				for !signerKeyRe.MatchString(key) {
-					if key != "" {
-						p.Say("  not a 64-character hex key (optionally ending in 01)")
-					}
-					key = p.Secret("Signer private key (hex, not shown)")
-				}
-			}
-		}
+		profiles = List(v)
 		if slices.Contains(profiles, "signer") {
-			st.set(keyVar, key)
+			if err := signerFollowUp(); err != nil {
+				return 2, err
+			}
+		}
+		if slices.Contains(profiles, "proxy") {
+			httpsFollowUp()
+		}
+	} else {
+		if p.Confirm("Run a signer? Only for stackers who sign blocks with a signer key registered on chain (if yes, what it involves comes next)", slices.Contains(current, "signer")) {
+			profiles = append(profiles, "signer")
+			if err := signerFollowUp(); err != nil {
+				return 2, err
+			}
+		}
+		// Yes by default on a new install (owner, 2026-11-29); a re-run keeps what .env has, and --defaults
+		// stays at sample.env's profiles, publishing nothing it wasn't asked to
+		withProxy := slices.Contains(current, "proxy") || (c.Env == nil && !isDefaults(p))
+		if p.Confirm("Serve the API to other machines through the proxy (HTTP on port 80; HTTPS is the next question)?", withProxy) {
+			profiles = append(profiles, "proxy")
+			httpsFollowUp()
+		}
+		if p.Confirm("Run monitoring (Prometheus and Grafana, on this host only)?", slices.Contains(current, "monitoring")) {
+			profiles = append(profiles, "monitoring")
 		}
 	}
+	st.set("COMPOSE_PROFILES", strings.Join(profiles, ","))
 	// The node/signer shared secret, also guarding the node's privileged RPC: never the sample's placeholder
 	if tok := st.get("AUTH_TOKEN"); tok == "" || tok == "1234" {
 		st.set("AUTH_TOKEN", randomHex(32))
@@ -320,6 +406,7 @@ func runInit(c *Ctx, p Prompter, answers map[string]string, start bool) (int, er
 	if !scripted && !isDefaults(p) && st.get(btc+"HOST") == sampleHost && net == "mainnet" {
 		p.Say("  Follow your own Bitcoin node if at all possible: the default public peer serves many nodes and is often busy.")
 	}
+	origHost, origPort := st.get(btc+"HOST"), st.get(btc+"P2P_PORT")
 	for attempt := 1; ; attempt++ {
 		host := st.answer(p, btc+"HOST", "Bitcoin node to follow (host; your own if you have one)", st.get(btc+"HOST"))
 		port := st.answer(p, btc+"P2P_PORT", "Its P2P port", st.get(btc+"P2P_PORT"))
@@ -347,11 +434,14 @@ func runInit(c *Ctx, p Prompter, answers map[string]string, start bool) (int, er
 		if outcome == peerOK || outcome == peerBusy {
 			break
 		}
-		if attempt == 3 {
-			p.Say("  keeping %s:%s; check it before starting (sbd doctor, or the node's log)", host, port)
+		if p.Confirm("Use it anyway?", false) {
 			break
 		}
-		if p.Confirm("Use it anyway?", false) {
+		// Never keep a peer just declined (owner, 2026-11-29: the third failure was kept without asking)
+		if attempt == 3 {
+			st.set(btc+"HOST", origHost)
+			st.set(btc+"P2P_PORT", origPort)
+			p.Say("  keeping the previous %s:%s; change it later with sbd env set %sHOST=... %sP2P_PORT=...", origHost, origPort, btc, btc)
 			break
 		}
 	}
@@ -371,7 +461,7 @@ func runInit(c *Ctx, p Prompter, answers map[string]string, start bool) (int, er
 				if err == nil {
 					st.set("STACKS_P2P_ADDRESS", a)
 					if hasData(dataDir(c, "node")) && a != current {
-						p.Say("  The node advertises it once its peer database is rebuilt: see docs/requirements.md#behind-nat")
+						p.Say("  The node advertises it once its peer database is rebuilt: see docs/requirements.md#behind-a-nat")
 					}
 					break
 				}
@@ -394,6 +484,37 @@ func runInit(c *Ctx, p Prompter, answers map[string]string, start bool) (int, er
 	view := &Ctx{Dir: c.Dir, Sample: c.Sample, Docker: c.Docker, Remote: c.Remote, Env: overlay(c, st.values)}
 	for _, ch := range diskChecks(view, profiles, c.Remote) {
 		p.Say("  %s: %s", ch.What, ch.Detail)
+	}
+
+	// 6b. The database user (owner, 2026-11-29): postgres by default, and only for a database that
+	// doesn't exist yet, since postgres keeps the user it was created with
+	if !hasData(dataDir(view, "api")) {
+		prev := orDefault(st.get("PG_USER"), "postgres")
+		for attempt := 1; ; attempt++ {
+			u := st.answer(p, "PG_USER", "Database user for the API (the default is fine; it can't be changed once the database exists)", prev)
+			if pgUserRe.MatchString(u) {
+				if u != prev {
+					st.set("PG_USER", u)
+				}
+				break
+			}
+			if _, ok := st.answers["PG_USER"]; ok {
+				return 2, usagef("PG_USER %q: use lowercase letters, digits and _, starting with a letter or _", u)
+			}
+			p.Say("  %q: use lowercase letters, digits and _, starting with a letter or _", u)
+			if attempt == 3 {
+				p.Say("  keeping %s", prev)
+				break
+			}
+		}
+	}
+
+	// 6c. Mainnet: build the slowest API index after the stack starts, not during the seed's restore
+	// (owner, 2026-11-29: about 19 hours, with the stack down until it's done). Unless .env says otherwise
+	if net == "mainnet" {
+		if _, set := c.envGet("SEED_DEFER_INDEXES"); !set {
+			st.set("SEED_DEFER_INDEXES", "nft_events_asset_identifier_index")
+		}
 	}
 
 	// 7. Generated passwords (listed at the end)
@@ -441,7 +562,7 @@ func runInit(c *Ctx, p Prompter, answers map[string]string, start bool) (int, er
 	if hasData(dataDir(run, "node")) {
 		bootstrap = strings.ToLower(st.answer(p, "SBD_INIT_BOOTSTRAP", "A "+net+" chainstate exists. Keep it, or delete it and seed from the Hiro archive / resync from genesis (keep, seed, resync)", "keep"))
 	} else {
-		bootstrap = strings.ToLower(st.answer(p, "SBD_INIT_BOOTSTRAP", "No "+net+" chainstate yet. Seed from the Hiro archive (hours) or sync from genesis (weeks on mainnet) (seed, genesis)", "seed"))
+		bootstrap = strings.ToLower(st.answer(p, "SBD_INIT_BOOTSTRAP", "No "+net+" chainstate yet. Seed from the Hiro archive, or sync from genesis (much slower) (seed, genesis)", "seed"))
 	}
 	switch bootstrap {
 	case "keep", "seed", "resync", "genesis":
@@ -449,14 +570,16 @@ func runInit(c *Ctx, p Prompter, answers map[string]string, start bool) (int, er
 		return 2, usagef("bootstrap %q: keep, seed, resync or genesis", bootstrap)
 	}
 	// A seed downloads hundreds of GB and a resync deletes data: each gets its own yes, never implied by
-	// the choice above
+	// the choice above. The seed's defaults to yes (owner, 2026-11-29): with no chainstate yet nothing is
+	// replaced, and the seed job shows the snapshot, its size and the free space first. A resync's stays no
 	now := false
 	if bootstrap == "seed" || bootstrap == "resync" {
-		what := "Run the seed now? It downloads about 360 GB (mainnet) and takes a few hours"
+		// Sizes and times change with the chain: the seed job prints the snapshot's before downloading
+		what, def := "Run the seed now (it shows the snapshot, its size and the free space, then downloads and restores)?", true
 		if bootstrap == "resync" {
-			what = "Delete this network's data now (a resync from genesis follows on start)?"
+			what, def = "Delete this network's data now (a resync from genesis follows on start)?", false
 		}
-		now = !isDefaults(p) && p.Confirm(what, false)
+		now = !isDefaults(p) && p.Confirm(what, def)
 	}
 	if !start && !isDefaults(p) && (now || bootstrap == "keep" || bootstrap == "genesis") {
 		q := "Start the stack now?"
@@ -495,7 +618,14 @@ func initNotes(p Prompter, st *initState, profiles []string, bootstrap string, d
 	p.Say("  API:        http://127.0.0.1:%s (this host only)", orDefault(st.get("STACKS_BLOCKCHAIN_API_PORT"), "3999"))
 	p.Say("  Node RPC:   http://127.0.0.1:%s/v2/info", orDefault(st.get("STACKS_CORE_RPC_PORT"), "20443"))
 	if slices.Contains(profiles, "proxy") {
-		p.Say("  Proxy:      http://<this host>:%s (the API, for other machines; terminate HTTPS in front of it)", orDefault(st.get("NGINX_PROXY_PORT"), "80"))
+		switch {
+		case st.get("PROXY_TLS") == "1" && st.get("PROXY_DOMAIN") != "":
+			p.Say("  Proxy:      https://%s (the API, for other machines; Let's Encrypt certificate)", st.get("PROXY_DOMAIN"))
+		case st.get("PROXY_TLS") == "1":
+			p.Say("  Proxy:      https://<this host>:%s (the API, for other machines; self-signed certificate)", orDefault(st.get("PROXY_HTTPS_PORT"), "443"))
+		default:
+			p.Say("  Proxy:      http://<this host>:%s (the API, for other machines)", orDefault(st.get("PROXY_HTTP_PORT"), "80"))
+		}
 	}
 	if slices.Contains(profiles, "monitoring") {
 		p.Say("  Grafana:    http://127.0.0.1:%s (user admin)", orDefault(st.get("GRAFANA_PORT"), "3000"))
@@ -550,6 +680,9 @@ func runCommand(c *Ctx, name string, args []string) (int, error) {
 	return plan.Execute(c.Dir, c.Docker)
 }
 
+// pgUserRe is a postgres role name that needs no quoting.
+var pgUserRe = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
+
 // domainRe is the config job's PROXY_DOMAIN check (tools/config).
 var domainRe = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
 
@@ -557,8 +690,9 @@ var domainRe = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]
 func checkP2PAddress(a string) error {
 	host, port, err := net.SplitHostPort(a)
 	p, perr := strconv.ParseUint(port, 10, 16)
-	if err != nil || perr != nil || p == 0 || host == "" || strings.ContainsAny(host, "/<>") {
-		return fmt.Errorf("STACKS_P2P_ADDRESS must be host:port, e.g. 203.0.113.7:%s, got %q", orDefault(port, "20444"), a)
+	ok := net.ParseIP(host) != nil || domainRe.MatchString(strings.ToLower(host))
+	if err != nil || perr != nil || p == 0 || !ok {
+		return fmt.Errorf("STACKS_P2P_ADDRESS must be host:port with your public IP or a DNS name, e.g. node.example.com:%s, got %q", orDefault(port, "20444"), a)
 	}
 	if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
 		return fmt.Errorf("peers can't reach %s: use this host's public address", host)

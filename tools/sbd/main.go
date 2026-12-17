@@ -1,9 +1,9 @@
 // sbd is the optional helper CLI for stacks-blockchain-docker. The repo works with plain `docker
-// compose`; every sbd command is a documented compose command plus .env edits (refactor/14 §2.1 and
-// §11), which `sbd plan <command>` prints instead of running. sbd keeps no state of its own: .env is
-// the only settings file, shared with Compose.
+// compose`; every sbd command is a documented compose command plus .env edits, which
+// `sbd plan <command>` prints instead of running. sbd keeps no state of its own: .env is the only
+// settings file, shared with Compose.
 //
-// Exit codes (refactor/11 Q1): 0 ok, 1 operational failure (or `status`: not running), 2 usage error.
+// Exit codes: 0 ok, 1 operational failure (or `status`: not running), 2 usage error.
 // A failed docker command passes its own exit code through.
 package main
 

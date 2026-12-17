@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Keep the network templates in step with upstream stacks-core `sample/conf/` (refactor/11 Q27).
+# Keep the network templates in step with upstream stacks-core `sample/conf/`.
 #
 #   tools/sync-upstream-conf.sh [ref]           sync: vendor the upstream follower samples into conf/upstream/
 #                                               (with their commit in conf/upstream/SOURCE), regenerate
@@ -9,7 +9,7 @@
 #                                               sample is stale. Writes nothing in the repo (used by CI).
 #
 # ref: an upstream branch or a full commit SHA (default: main). Needs git, curl and docker.
-# Tier 0 by design: nothing here pushes, opens PRs or needs a token (refactor/HANDOFF.md).
+# Read-only by design: nothing here pushes, opens PRs or needs a token.
 set -euo pipefail
 
 REPO="$(cd -- "$(dirname "${0}")/.." >/dev/null 2>&1 ; pwd -P)"

@@ -9,7 +9,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Grafana alerting (refactor/12 M5; owner, 2026-11-05: Grafana rather than Alertmanager, off by
+// Grafana alerting (owner, 2026-11-05: Grafana rather than Alertmanager, off by
 // default). With MONITORING_ALERTS=1 the config job renders
 // conf/monitoring/grafana/provisioning/alerting/stacks.json from the alert rules in
 // conf/monitoring/rules/stacks.yml, so the expressions stay in one place and stay promtool-tested;

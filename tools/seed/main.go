@@ -2,9 +2,9 @@
 // as the compose `seed` job, so the host needs nothing but Docker:
 //
 //	docker compose --profile '*' down
-//	docker compose run --rm seed [--dry-run] [--yes] [--keep-downloads] [--chainstate F --pgdump F]
+//	docker compose run --rm seed [--dry-run] [--yes] [--keep-downloads] [--force] [--chainstate F --pgdump F]
 //
-// Order: refuse while the stack is up -> select the snapshot (refactor/11 Q24) -> confirm -> download
+// Order: refuse while the stack is up -> select the snapshot -> confirm -> download
 // both files in parallel, hashing while writing (resumable) -> extract the chainstate and restore the
 // dump in parallel, each into a staging dir inside its data dir -> only then swap them in. The data
 // dirs themselves are never removed (they may be mount points), and a failure leaves the old data.
@@ -35,7 +35,7 @@ const (
 	downloadDir = "/downloads"
 )
 
-// exitError carries the exit code: 2 for refusals and bad input, 1 for operational failures (Q1/Q12).
+// exitError carries the exit code: 2 for refusals and bad input, 1 for operational failures, as sbd.
 type exitError struct {
 	code int
 	msg  string
@@ -74,6 +74,7 @@ func main() {
 
 type options struct {
 	yes, dryRun, keep   bool
+	force               bool // seed even when the space check finds too little room
 	chainFile, dumpFile string
 	deferIdx            listFlag
 }
@@ -90,6 +91,7 @@ func runSeed(ctx context.Context, args []string, getenv func(string) string) err
 	fs.BoolVar(&o.yes, "yes", false, "don't ask before replacing the existing data (CONFIRM=yes does the same)")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "select the snapshot and print the plan; change nothing")
 	fs.BoolVar(&o.keep, "keep-downloads", false, "keep the archives this run downloaded")
+	fs.BoolVar(&o.force, "force", false, "seed even when the space check finds too little room")
 	fs.StringVar(&o.chainFile, "chainstate", "", "local chainstate archive in the download dir (with --pgdump)")
 	fs.StringVar(&o.dumpFile, "pgdump", "", "local API dump in the download dir (with --chainstate)")
 	fs.Var(&o.deferIdx, "defer-index", "build this API index after the stack starts instead of during the restore (repeatable; SEED_DEFER_INDEXES=a,b)")
@@ -148,13 +150,39 @@ func runSeed(ctx context.Context, args []string, getenv func(string) string) err
 		}
 	}
 
-	printPlan(chain, dump)
+	// Only existing data needs a yes (owner, 2026-11-29): on empty data dirs (a new install) the seed
+	// only adds data, so it goes ahead after showing the plan
+	chainHas, pgHas := hasData(chainDir), hasData(pgDir)
+	printPlan(chain, dump, chainHas || pgHas)
+	lines, short, tight := checkSpace(planSpace(network, chain, dump, deviceOf), free)
+	for _, l := range lines {
+		fmt.Println("seed:   " + l)
+	}
+	switch {
+	case short && !o.force && !o.dryRun:
+		return refuse("not enough free space for this seed (estimates above): free some space, or point SEED_DOWNLOAD_DIR / DATA_ROOT at a larger disk; --force tries anyway")
+	case short:
+		fmt.Println("seed: WARNING: not enough free space by the estimates above")
+	case tight:
+		fmt.Println("seed: WARNING: little room to spare by the estimates above (they are approximate)")
+	}
 	if o.dryRun {
 		fmt.Println("seed: dry run, nothing was changed")
 		return nil
 	}
-	if err := confirm(o.yes, fmt.Sprintf("replace the %s chainstate and API database", network)); err != nil {
-		return err
+	if chainHas || pgHas {
+		// Named, not sized: walking 1.3 TB of files to size them took minutes before the question
+		// appeared (found by review, 2026-12-08)
+		var what []string
+		if chainHas {
+			what = append(what, "chainstate")
+		}
+		if pgHas {
+			what = append(what, "API database")
+		}
+		if err := confirm(o.yes, fmt.Sprintf("replace the existing %s %s", network, strings.Join(what, " and "))); err != nil {
+			return err
+		}
 	}
 
 	// 1. Get and verify both files (in parallel)
@@ -206,9 +234,14 @@ func runSeed(ctx context.Context, args []string, getenv func(string) string) err
 	syscall.Sync()
 
 	for _, f := range []fileJob{chain, dump} {
-		if f.downloaded && !o.keep {
+		switch {
+		case f.downloaded && !o.keep:
 			os.Remove(f.path)
 			os.Remove(f.sumPath())
+			os.Remove(ownMarker(f.path))
+		case o.keep:
+			// Kept on request: the user's now, never deleted by a later seed
+			os.Remove(ownMarker(f.path))
 		}
 	}
 	fmt.Printf("seed: done: %s snapshot %s. Start the stack with: docker compose up -d\n", network, chain.label)
@@ -234,8 +267,10 @@ func (f *fileJob) obtain(ctx context.Context, d *Downloader) error {
 		fmt.Printf("seed: verifying %s\n", f.name)
 		got, err = HashFile(f.path, p)
 	} else {
-		if _, statErr := os.Stat(f.path); errors.Is(statErr, os.ErrNotExist) {
-			f.downloaded = true
+		f.downloaded = ownDownload(f.path, f.size)
+		if f.downloaded {
+			// Marks the file as the seed's own, for a later run if this one fails after downloading
+			os.WriteFile(ownMarker(f.path), nil, 0o644)
 		}
 		got, err = d.Fetch(ctx, f.url, f.path, p)
 	}
@@ -258,6 +293,27 @@ func (f *fileJob) obtain(ctx context.Context, d *Downloader) error {
 	}
 	return nil
 }
+
+// ownDownload reports whether the archive at path is this seed's to delete after a successful seed:
+// one it starts, one an earlier run left unfinished (a .parts record, or short of its size; found
+// 2026-12-03: a resumed download was kept, 381 GB), or one an earlier run finished but failed after
+// (its .seed marker; found by review, 2026-12-08). A complete file without either was kept with
+// --keep-downloads or put there by the user, and stays.
+func ownDownload(path string, size int64) bool {
+	fi, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	for _, sidecar := range []string{path + ".parts", ownMarker(path)} {
+		if _, err := os.Stat(sidecar); err == nil {
+			return true
+		}
+	}
+	return err == nil && size > 0 && fi.Size() < size
+}
+
+// ownMarker is the empty file that marks an archive as the seed's download.
+func ownMarker(path string) string { return path + ".seed" }
 
 // sumPath is <archive without its extension>.sha256, the archive's own naming.
 func (f *fileJob) sumPath() string { return ArchiveBase(f.path) + ".sha256" }
@@ -348,7 +404,7 @@ func localPair(network string, pins Pins, o options) (fileJob, fileJob, error) {
 }
 
 // guardNotRunning refuses while any stack service is up: their names resolve on the compose network
-// only while their containers run (refactor/14 R5: the guard lives in the job, not in a CLI).
+// only while their containers run (the guard lives in the job, not in a CLI, so plain Compose is as safe).
 func guardNotRunning(job string) error {
 	var up []string
 	for _, svc := range []string{"stacks-blockchain", "stacks-blockchain-api", "postgres", "stacks-signer"} {
@@ -369,7 +425,21 @@ func guardNotRunning(job string) error {
 	return nil
 }
 
-func printPlan(chain, dump fileJob) {
+// hasData reports whether dir holds anything besides the seed's own staging dir.
+func hasData(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.Name() != StagingName {
+			return true
+		}
+	}
+	return false
+}
+
+func printPlan(chain, dump fileJob, replace bool) {
 	fmt.Println("seed: plan:")
 	for _, f := range []fileJob{chain, dump} {
 		src := f.url
@@ -379,11 +449,15 @@ func printPlan(chain, dump fileJob) {
 		fmt.Printf("seed:   %-58s %10s  %s\n", f.name, human(f.size), src)
 	}
 	fmt.Printf("seed:   download dir: %s free\n", human(free(downloadDir)))
-	fmt.Printf("seed:   then REPLACE the contents of the chainstate dir (%s free) and the postgres dir (%s free)\n", human(free(chainDir)), human(free(pgDir)))
-	fmt.Println("seed:   (built in a staging dir first; the old data stays until both are ready)")
+	if replace {
+		fmt.Printf("seed:   then REPLACE the contents of the chainstate dir (%s free) and the postgres dir (%s free)\n", human(free(chainDir)), human(free(pgDir)))
+		fmt.Println("seed:   (built in a staging dir first; the old data stays until both are ready)")
+	} else {
+		fmt.Printf("seed:   then restore into the chainstate dir (%s free) and the postgres dir (%s free), both empty now\n", human(free(chainDir)), human(free(pgDir)))
+	}
 }
 
-// confirm asks before a destructive step; without a TTY it needs --yes / CONFIRM=yes (Q12, exit 2).
+// confirm asks before a destructive step; without a TTY it needs --yes / CONFIRM=yes (exit 2).
 func confirm(yes bool, action string) error {
 	if yes {
 		return nil
@@ -419,6 +493,16 @@ func both(ctx context.Context, a, b func(context.Context) error) error {
 }
 
 func get(ctx context.Context, d *Downloader, url string) (string, error) {
+	var body string
+	err := d.retry(ctx, url, func() error {
+		var e error
+		body, e = getOnce(ctx, d, url)
+		return e
+	})
+	return body, err
+}
+
+func getOnce(ctx context.Context, d *Downloader, url string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return "", err
@@ -429,7 +513,7 @@ func get(ctx context.Context, d *Downloader, url string) (string, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("%s: HTTP %s", url, resp.Status)
+		return "", httpError(url, resp)
 	}
 	var b strings.Builder
 	_, err = bufio.NewReader(resp.Body).WriteTo(&b)

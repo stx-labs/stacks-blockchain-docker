@@ -11,8 +11,8 @@ import (
 )
 
 // Deferred indexes: some API indexes take hours to rebuild from a dump (on mainnet, the hash index
-// nft_events_asset_identifier_index: three NFT identifiers hold about 70% of its rows, refactor/15
-// "Phase 3c"). `--defer-index NAME` restores everything else, records the index definition in
+// nft_events_asset_identifier_index: three NFT identifiers hold about 70% of its rows).
+// `--defer-index NAME` restores everything else, records the index definition in
 // sbd_seed.deferred_indexes, and the `build-indexes` job builds it with CREATE INDEX CONCURRENTLY
 // once the stack runs. Until then the API works, but queries that need the index are slow.
 
@@ -138,10 +138,10 @@ func runBuildIndexes(ctx context.Context, args []string, getenv func(string) str
 		}
 		fmt.Printf("build-indexes: building %s (CONCURRENTLY; the API keeps running)\n", name)
 		// A VACUUM or ANALYZE of the same table waits for the build's lock while the build's last phase
-		// waits for it: postgres cancels the build as a deadlock and the job starts over (refactor/15
-		// "Phase 5": 21.8 h of work lost on mainnet)
+		// waits for it: postgres cancels the build as a deadlock and the job starts over (measured:
+		// 21.8 h of work lost on mainnet)
 		if table := onTable(def); table != "" {
-			fmt.Printf("build-indexes: this can take many hours (about 19 h for the mainnet NFT index). Until it is done, "+
+			fmt.Printf("build-indexes: this can take many hours (the mainnet NFT index especially). Until it is done, "+
 				"don't run VACUUM or ANALYZE on %s: that cancels the build and it starts over\n", table)
 		}
 		if _, err := psql("SET statement_timeout = 0", "SET maintenance_work_mem = '1GB'", Concurrently(def)); err != nil {

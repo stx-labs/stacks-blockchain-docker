@@ -27,15 +27,49 @@ type Downloader struct {
 
 // Progress counts bytes for the progress reporter.
 type Progress struct {
-	Name  string
-	Total int64
-	Done  atomic.Int64
+	Name    string
+	Total   int64
+	Done    atomic.Int64
+	Resumed atomic.Int64 // bytes already on disk from an earlier run: counted in Done, not in the rate
 }
 
 // RemoteSize returns a file's size from a 1-byte ranged GET: archive.hiro.so answers HEAD with 403
-// (pre-signed redirects), so Content-Length from HEAD is unusable (refactor/09 D53). ranges reports
+// (pre-signed redirects), so Content-Length from HEAD is unusable. ranges reports
 // whether the server honours Range requests (needed for resuming and parallel downloads).
 func (d *Downloader) RemoteSize(ctx context.Context, url string) (size int64, ranges bool, err error) {
+	err = d.retry(ctx, url, func() error {
+		var e error
+		size, ranges, e = d.remoteSizeOnce(ctx, url)
+		return e
+	})
+	return size, ranges, err
+}
+
+// retry runs a small request (a listing, a checksum, a size probe) like a download chunk: up to
+// Attempts times with a doubling backoff (at most a minute), except for errPermanent or a cancel.
+// Found 2026-12-03: one TLS handshake timeout to the archive ended a seed before it downloaded.
+func (d *Downloader) retry(ctx context.Context, what string, fn func() error) error {
+	backoff, attempts := d.Backoff, max(d.Attempts, 1)
+	var err error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		if err = fn(); err == nil || ctx.Err() != nil || (errors.Is(err, errPermanent) || noSpace(err)) {
+			return err
+		}
+		if attempt == attempts {
+			break
+		}
+		fmt.Fprintf(os.Stderr, "seed: %v (attempt %d/%d, retrying in %s)\n", err, attempt, attempts, backoff)
+		select {
+		case <-time.After(backoff):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		backoff = min(backoff*2, time.Minute)
+	}
+	return fmt.Errorf("giving up after %d attempts: %w", attempts, err)
+}
+
+func (d *Downloader) remoteSizeOnce(ctx context.Context, url string) (size int64, ranges bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return 0, false, err
@@ -57,7 +91,7 @@ func (d *Downloader) RemoteSize(ctx context.Context, url string) (size int64, ra
 	case http.StatusOK:
 		return resp.ContentLength, false, nil
 	}
-	return 0, false, fmt.Errorf("%s: HTTP %s", url, resp.Status)
+	return 0, false, httpError(url, resp)
 }
 
 // Checksum reads a published .sha256 file ("<hex>  <name>").
@@ -98,7 +132,7 @@ func (d *Downloader) Fetch(ctx context.Context, url, dest string, p *Progress) (
 		if err == nil {
 			return sum, nil
 		}
-		if ctx.Err() != nil || errors.Is(err, errPermanent) {
+		if ctx.Err() != nil || (errors.Is(err, errPermanent) || noSpace(err)) {
 			return "", err
 		}
 		lastErr = err
@@ -108,12 +142,22 @@ func (d *Downloader) Fetch(ctx context.Context, url, dest string, p *Progress) (
 		case <-ctx.Done():
 			return "", ctx.Err()
 		}
-		backoff *= 2
+		backoff = min(backoff*2, time.Minute) // at most a minute: a real failure gives up within minutes
 	}
 	return "", fmt.Errorf("%s: giving up after %d attempts: %w", p.Name, d.Attempts, lastErr)
 }
 
 var errPermanent = errors.New("permanent")
+
+// httpError is an unexpected status. Only "not there" is final (404, 410); everything else may pass
+// on a retry: 429 and 408 by definition, a 403 from an expired signed redirect on a fresh request,
+// a 5xx when the server recovers (found by review, 2026-12-08: every 4xx was final).
+func httpError(url string, resp *http.Response) error {
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
+		return fmt.Errorf("%w: %s: HTTP %s", errPermanent, url, resp.Status)
+	}
+	return fmt.Errorf("%s: HTTP %s", url, resp.Status)
+}
 
 func (d *Downloader) fetchOnce(ctx context.Context, url, dest string, p *Progress) (string, error) {
 	f, err := os.OpenFile(dest, os.O_RDWR|os.O_CREATE, 0o644)
@@ -127,6 +171,7 @@ func (d *Downloader) fetchOnce(ctx context.Context, url, dest string, p *Progres
 	if err != nil {
 		return "", err
 	}
+	p.Resumed.Store(have)
 	p.Done.Store(have)
 	if p.Total > 0 && have == p.Total {
 		return hex.EncodeToString(h.Sum(nil)), nil
@@ -161,10 +206,8 @@ func (d *Downloader) fetchOnce(ctx context.Context, url, dest string, p *Progres
 			h.Reset()
 			p.Done.Store(0)
 		}
-	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusForbidden:
-		return "", fmt.Errorf("%w: %s: HTTP %s", errPermanent, url, resp.Status)
 	default:
-		return "", fmt.Errorf("%s: HTTP %s", url, resp.Status)
+		return "", httpError(url, resp)
 	}
 	if _, err := io.Copy(io.MultiWriter(f, h, counter{p}), resp.Body); err != nil {
 		return "", err
@@ -213,6 +256,11 @@ func Report(done <-chan struct{}, interval time.Duration, files ...*Progress) {
 				n := p.Done.Load()
 				if p.Total > 0 && n >= p.Total && last[i] >= p.Total {
 					continue // finished and already reported at 100%
+				}
+				// Found 2026-11-29: a resumed download showed only this run's bytes, and would show the
+				// earlier run's as speed
+				if r := p.Resumed.Load(); last[i] < r {
+					last[i] = r
 				}
 				rate := float64(n-last[i]) / interval.Seconds()
 				last[i] = n

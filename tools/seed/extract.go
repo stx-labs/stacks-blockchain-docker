@@ -34,7 +34,7 @@ func OwnerOf(dir string) (Owner, error) {
 }
 
 // ArchiveExts are the chainstate archive formats, by file extension: the Hiro archive publishes
-// .tar.zst; local archives may also be .tar.gz/.tgz, .tar.xz or plain .tar (refactor/11 Q16/Q21).
+// .tar.zst; local archives may also be .tar.gz/.tgz, .tar.xz or plain .tar.
 var ArchiveExts = []string{".tar.zst", ".tar.gz", ".tgz", ".tar.xz", ".tar"}
 
 // ArchiveBase strips a chainstate archive or dump extension (for the .sha256 sidecar name).
@@ -50,15 +50,15 @@ func ArchiveBase(name string) string {
 // NodeLocalState are the archive node's own databases, not chain data (tar --exclude patterns, matched
 // at any depth). peer.sqlite holds its peer list, which kept a seeded mainnet node at a stale burn
 // height until removed; event_observers.sqlite holds its pending event deliveries. The node recreates
-// both on start (refactor/15 "Phase 3c").
+// both on start.
 var NodeLocalState = []string{"peer.sqlite*", "event_observers.sqlite*"}
 
 // ExtractArchive extracts a chainstate archive into dest (existing, empty) with GNU tar, which picks
 // the decompressor from the file itself (zstd, xz, gzip or none): a new archive format needs a package
 // in the image, not code. The image is Alpine, like the stack's postgres (see the Dockerfile), so this
-// is about 40% slower than on glibc, but it runs in parallel with the longer restore (refactor/15
-// "Phase 3c"). GNU tar strips leading "/" and refuses ".." members
-// and writes through symlinks. Files get the data dir's owner instead of the archive's (uid 1001).
+// is about 40% slower than on glibc, but it runs in parallel with the longer restore. GNU tar strips
+// leading "/" and refuses ".." members and writes through symlinks.
+// Files get the data dir's owner instead of the archive's (uid 1001).
 // NodeLocalState is left out.
 func ExtractArchive(ctx context.Context, archive, dest string, owner Owner, p *Progress) error {
 	var stderr strings.Builder
@@ -147,7 +147,7 @@ func PrepareStaging(dir string, owner Owner, mode os.FileMode) (string, error) {
 }
 
 // SwapIn replaces the contents of dir with the contents of <dir>/.seed-staging. The dir itself is
-// kept (it may be a mount point, refactor/09 D48); everything else in it is removed first.
+// kept (it may be a mount point); everything else in it is removed first.
 func SwapIn(dir string) error { return SwapInFrom(dir, StagingName) }
 
 // SwapInFrom is SwapIn for the staging dir <dir>/<name>.

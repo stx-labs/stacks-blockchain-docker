@@ -10,7 +10,7 @@ import (
 //   - app jobs (node, API, signer) are scraped every PROMETHEUS_APP_SCRAPE_INTERVAL and keep every
 //     metric: they are small and the ones worth having at block resolution
 //   - infrastructure jobs use the fixed global 30 s and keep only `keep`: the families the rules and
-//     dashboards use plus a few health series (refactor/12 M7; everything else was 94% of the series)
+//     dashboards use plus a few health series (everything else was 94% of the series, measured)
 type scrapeTarget struct {
 	job, target string
 	app         bool
@@ -33,14 +33,14 @@ var (
 		"container_memory_working_set_bytes", "container_oom_events_total", "container_fs_reads_bytes_total",
 		"container_fs_writes_bytes_total", "container_network_receive_bytes_total", "container_network_transmit_bytes_total"}
 	// The API database: size, connections, transactions, deadlocks (a VACUUM/ANALYZE during a deferred
-	// index build, refactor/15 "Phase 5"), locks and the oldest open transaction
+	// index build, measured on mainnet), locks and the oldest open transaction
 	keepPostgres = []string{"up", "pg_up", "pg_database_size_bytes", "pg_stat_database_numbackends",
 		"pg_stat_database_xact_commit", "pg_stat_database_xact_rollback", "pg_stat_database_deadlocks",
 		"pg_locks_count", "pg_long_running_transactions", "pg_long_running_transactions_oldest_timestamp_seconds"}
 )
 
 // ScrapeTargets lists what Prometheus scrapes for the enabled profiles, so a service that isn't
-// running (signer off, node-only) never shows up as a down target (refactor/12).
+// running (signer off, node-only) never shows up as a down target.
 func (s Settings) ScrapeTargets() []scrapeTarget {
 	targets := []scrapeTarget{{job: "prometheus", target: "localhost:9090", keep: keepPrometheus},
 		{job: "node-exporter", target: "node-exporter:9100", keep: keepNodeExporter}}
@@ -51,7 +51,7 @@ func (s Settings) ScrapeTargets() []scrapeTarget {
 		targets = append(targets, scrapeTarget{job: "stacks-node", target: "stacks-blockchain:" + orDefault(s.NodeMetricsPort, "9153"), app: true})
 	}
 	if s.Profiles["api"] {
-		// The API serves Prometheus metrics on a fixed port 9153 with NODE_ENV=production (refactor/15 #11a)
+		// The API serves Prometheus metrics on a fixed port 9153 with NODE_ENV=production
 		targets = append(targets,
 			scrapeTarget{job: "stacks-api", target: "stacks-blockchain-api:9153", app: true},
 			scrapeTarget{job: "postgres", target: "postgres-exporter:9187", keep: keepPostgres})

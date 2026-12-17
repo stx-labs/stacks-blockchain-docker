@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -83,5 +84,48 @@ func TestBadInputExits2(t *testing.T) {
 	}
 	if err := runSeed(t.Context(), []string{"--chainstate", "x"}, func(string) string { return "" }); err == nil || !strings.Contains(err.Error(), "go together") {
 		t.Errorf("--chainstate without --pgdump must be refused, got %v", err)
+	}
+}
+
+// Only existing data needs a yes (owner, 2026-11-29)
+func TestHasData(t *testing.T) {
+	dir := t.TempDir()
+	if hasData(dir) || hasData(filepath.Join(dir, "missing")) {
+		t.Error("an empty or missing dir has no data")
+	}
+	os.Mkdir(filepath.Join(dir, StagingName), 0o755)
+	if hasData(dir) {
+		t.Error("the seed's own staging dir isn't data")
+	}
+	os.WriteFile(filepath.Join(dir, "PG_VERSION"), []byte("17\n"), 0o644)
+	if !hasData(dir) {
+		t.Error("a file is data")
+	}
+}
+
+// A download this seed started, or an earlier run left unfinished, is its to delete (found 2026-12-03)
+func TestOwnDownload(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "a.tar.zst")
+	if !ownDownload(f, 10) {
+		t.Error("a new download")
+	}
+	os.WriteFile(f, make([]byte, 4), 0o644)
+	if !ownDownload(f, 10) {
+		t.Error("a partial single-stream download")
+	}
+	os.WriteFile(f, make([]byte, 10), 0o644)
+	if ownDownload(f, 10) {
+		t.Error("a complete file without a parts record is the user's (or --keep-downloads)")
+	}
+	os.WriteFile(f+".parts", []byte{1, 0}, 0o644)
+	if !ownDownload(f, 10) {
+		t.Error("a segmented download resumed from a parts record")
+	}
+	// Complete, no parts record, but marked by an earlier run that failed after downloading
+	os.Remove(f + ".parts")
+	os.WriteFile(ownMarker(f), nil, 0o644)
+	if !ownDownload(f, 10) {
+		t.Error("a complete download marked by an earlier seed (found by review, 2026-12-08)")
 	}
 }

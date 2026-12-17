@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Compose-only boot test (refactor/14 §2.1 R7): no CLI. In a copy of the repo:
+# Compose-only boot test: no CLI. In a copy of the repo:
 #   cp sample.env .env, set NETWORK/COMPOSE_PROFILES, `docker compose up -d`, hold BOOT_SECS,
 #   then `docker compose --profile '*' down` and check the node stopped cleanly.
 # Pass: the config jobs succeed, postgres and the API become healthy (when enabled), every service
 # stays up with no restarts and the node logs no panic. Sync is not required (slow testnet BTC peer).
 #
-# Runs as compose project `sbd-compose`; an override renames the containers and network and drops the
-# host ports, so it never collides with a real stack on the same host.
+# Runs as compose project `sbd-compose`; overrides rename the containers, network and volumes (isolate
+# in lib.sh) and drop the host ports, so it never collides with a real stack on the same host.
 #
 # Usage: .github/ci/compose-boot.sh [network] [profiles] [boot_secs]   (defaults: testnet node,api 180)
 #   BOOT_ENV="KEY=value ..." appends to .env; KEEP_STACK=1 leaves the stack running for debugging.
@@ -28,7 +28,7 @@ cp "${WORK}/sample.env" "${WORK}/.env"
 	echo "COMPOSE_PROFILES=${PROFILES}"
 	echo "SIGNER_PRIVATE_KEY=${TEST_SIGNER_KEY}"
 	echo "TESTNET_SIGNER_PRIVATE_KEY=${TEST_SIGNER_KEY}"
-	echo "DOCKER_NETWORK=${P}"
+	echo "GRAFANA_ADMIN_PASSWORD=ci-boot-only"
 	# BOOT_ENV="KEY=value ..." adds settings, e.g. a faster BTC peer
 	for kv in ${BOOT_ENV:-}; do echo "${kv}"; done
 } >> "${WORK}/.env"
@@ -46,12 +46,13 @@ services:
   node-exporter: {container_name: ${P}-node-exporter}
   postgres-exporter: {container_name: ${P}-postgres-exporter}
 EOF
-# Plain compose from the repo root; only -p and the rename override differ from a user's `up -d`
-dc() { (cd "${WORK}" && docker compose -p "${P}" -f compose.yaml -f "${TMP}/override.yaml" "$@"); }
+isolate "${P}" "${TMP}/isolate.yaml"
+# Plain compose from the repo root; only -p and the overrides differ from a user's `up -d`
+dc() { (cd "${WORK}" && docker compose -p "${P}" -f compose.yaml -f "${TMP}/override.yaml" -f "${TMP}/isolate.yaml" "$@"); }
 cleanup() {
 	# KEEP_STACK=1 leaves the stack and its temp dir for debugging (remove with the printed command)
 	if [ "${KEEP_STACK:-0}" = 1 ]; then
-		echo "kept: (cd ${WORK} && docker compose -p ${P} -f compose.yaml -f ${TMP}/override.yaml --profile '*' down -v)"
+		echo "kept: (cd ${WORK} && docker compose -p ${P} -f compose.yaml -f ${TMP}/override.yaml -f ${TMP}/isolate.yaml --profile '*' down -v)"
 		return
 	fi
 	dc --profile '*' down -v -t 30 >/dev/null 2>&1 || true

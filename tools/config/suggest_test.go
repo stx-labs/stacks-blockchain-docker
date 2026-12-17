@@ -17,7 +17,7 @@ func TestSuggestFromLegacyConfig(t *testing.T) {
 	}
 	upstream, _ := os.ReadFile("../../conf/upstream/mainnet-follower-conf.toml")
 	s, err := SettingsFromEnv(env(map[string]string{"NETWORK": "mainnet", "COMPOSE_PROFILES": "node,api",
-		"BTC_HOST": "bitcoin.mainnet.stacks.org", "BTC_RPC_PORT": "8332", "BTC_P2P_PORT": "8333", "AUTH_TOKEN": "1234", "NODE_METRICS_PORT": "9153"}))
+		"BTC_HOST": "bitcoin.mainnet.stacks.org", "BTC_P2P_PORT": "8333", "AUTH_TOKEN": "1234", "NODE_METRICS_PORT": "9153"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,10 +46,15 @@ func TestSuggestFromLegacyConfig(t *testing.T) {
 		t.Errorf("added: %v", sg.Added)
 	}
 	fromEnv := strings.Join(sg.FromEnv, "\n")
-	for _, want := range []string{"burnchain.username = stacks (now unset): set BTC_RPC_USER in .env if you still need it", "burnchain.password", "node.stacker = true (now false): set COMPOSE_PROFILES (signer) in .env"} {
+	for _, want := range []string{"node.stacker = true (now false): set COMPOSE_PROFILES (signer) in .env"} {
 		if !strings.Contains(fromEnv, want) {
 			t.Errorf("FromEnv lacks %q:\n%s", want, fromEnv)
 		}
+	}
+	// The old sample's RPC credentials are left out, without printing them (owner, 2026-11-29)
+	if d := strings.Join(sg.Dropped, "\n"); !strings.Contains(d, "burnchain.username (a follower needs no Bitcoin RPC credentials") ||
+		!strings.Contains(d, "burnchain.password") || strings.Contains(d, "foundation") || strings.Contains(string(sg.Out), "foundation") {
+		t.Errorf("dropped: %s\nout:\n%s", d, sg.Out)
 	}
 	if !strings.HasPrefix(string(sg.Out), "# Suggested by `config suggest`") {
 		t.Errorf("header missing:\n%s", sg.Out)
@@ -80,13 +85,55 @@ func TestRunSuggestFindsTheLegacyFile(t *testing.T) {
 	// The renderer already moved the hand-edited file aside and wrote a generated one
 	os.WriteFile(filepath.Join(dir, "Config.toml"), []byte(Marker+" from Config.toml.sample.\n"), 0o644)
 	getenv := env(map[string]string{"NETWORK": "mainnet", "COMPOSE_PROFILES": "node,api"})
-	if err := runSuggest(root, getenv); err != nil {
+	if err := runSuggest(root, getenv, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, suggestedName)); err != nil {
 		t.Errorf("no suggestion written: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "Config.overrides.toml")); err == nil {
-		t.Errorf("suggest must never write Config.overrides.toml")
+		t.Errorf("suggest without --apply must never write Config.overrides.toml")
+	}
+
+	// --apply (sbd migrate): the settings go straight into Config.overrides.toml when there is none
+	os.Remove(filepath.Join(dir, suggestedName))
+	if err := runSuggest(root, getenv, true); err != nil {
+		t.Fatal(err)
+	}
+	applied, err := os.ReadFile(filepath.Join(dir, "Config.overrides.toml"))
+	if err != nil || !strings.HasPrefix(string(applied), "# Carried over by sbd migrate") || !strings.Contains(string(applied), "Config.toml.legacy") {
+		t.Fatalf("not applied: %v\n%s", err, applied)
+	}
+	if _, err := os.Stat(filepath.Join(dir, suggestedName)); err == nil {
+		t.Error("applied, yet a suggestion was written too")
+	}
+	// Before the first start the hand-edited file is still Config.toml: the header names where it goes
+	os.Remove(filepath.Join(dir, "Config.overrides.toml"))
+	legacyBytes, _ := os.ReadFile(filepath.Join(dir, "Config.toml.legacy"))
+	os.Remove(filepath.Join(dir, "Config.toml.legacy"))
+	os.WriteFile(filepath.Join(dir, "Config.toml"), legacyBytes, 0o644)
+	if err := runSuggest(root, getenv, true); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "Config.overrides.toml")); !strings.Contains(string(b), "(kept as Config.toml.legacy)") {
+		t.Errorf("header before the first start:\n%s", b)
+	}
+	os.Remove(filepath.Join(dir, "Config.overrides.toml"))
+	os.WriteFile(filepath.Join(dir, "Config.toml"), []byte(Marker+" from Config.toml.sample.\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "Config.toml.legacy"), legacyBytes, 0o644)
+	if err := runSuggest(root, getenv, true); err != nil {
+		t.Fatal(err)
+	}
+
+	// An existing Config.overrides.toml is never overwritten: a suggestion instead
+	os.WriteFile(filepath.Join(dir, "Config.overrides.toml"), []byte("# mine\n"), 0o644)
+	if err := runSuggest(root, getenv, true); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "Config.overrides.toml")); string(b) != "# mine\n" {
+		t.Errorf("existing overrides overwritten:\n%s", b)
+	}
+	if _, err := os.Stat(filepath.Join(dir, suggestedName)); err != nil {
+		t.Errorf("no suggestion beside existing overrides: %v", err)
 	}
 }

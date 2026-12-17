@@ -1,87 +1,65 @@
-# Workarounds to potential issues
+# Common issues
 
-`sbd doctor` checks the most common causes up front: the Compose version, the Docker daemon, `.env`,
-disk space at the data location, memory, and services left running outside `COMPOSE_PROFILES`.
+`sbd doctor` checks the usual causes first: the Compose version, Docker, `.env`, how full your disks are,
+memory, and services left running.
 
-## Postgres error: No Space left on device
+## The node makes no progress and has no outbound peers
 
-tl;dr - This doesn't mean what the error message suggests it means. \
-Basically, it needs more memory than is provided by default in Docker - but it can be addressed by modifying the `./env` setting `PG_SHMSIZE` to match the memory resources on your system. \
-Currently, the default is set to `256MB` and this has shown to be sufficient to bypass this error, but more is obviously better if you can afford it. \
-<https://stackoverflow.com/questions/56751565/pq-could-not-resize-shared-memory-segment-no-space-left-on-device>
+If the node's log keeps saying "missing affirmed anchor stacks block", and
+`curl -s localhost:20443/v2/neighbors` shows no outbound peers, your stacks-core is probably older than
+a hard fork the network has activated: the other nodes no longer talk to it. Update to the current
+release: `git pull`, then `sbd update --all` (see [Upgrading](./upgrade.md)).
 
-Sample error from postgres/API logs:
+## The API stays "unhealthy" while syncing from scratch
+
+At first, the API logs "Unable to load PoX constants … No such chain tip", and its health check fails.
+That's expected: the API waits until the node has processed its first blocks, and starts once it has.
+
+## "Connection broken; retrying" in the node's log
+
+The node can't keep a connection to its Bitcoin node. With the default, `bitcoin.mainnet.stacks.org`,
+that's usually because it's shared by many nodes and busy; the node keeps retrying. Point `BTC_HOST` at
+your own Bitcoin node if you can.
+
+## Postgres: "No space left on device"
 
 ```
 pq: could not resize shared memory segment "/PostgreSQL.2058389254" to 12615680 bytes: No space left on device
 ```
 
-## BNS v1 data
+Despite the message, this is about memory, not disk. Raise `PG_SHMSIZE` in `.env` (default `256MB`).
 
-The API (9.x) imports the legacy BNS v1 data by itself during a sync **from genesis**, when
-`BNS_IMPORT_DIR` is uncommented in `.env` and the files are present: download them first with
-`docker compose run --rm bns` (or `sbd bns`). A node seeded from a Hiro archive snapshot already
-contains the BNS data, so this only matters for genesis syncs.
+## Port already in use
 
-## Port(s) already in use
+Something else on the host is using the port. Find it (e.g. `ss -ltnp | grep 3999`), then stop it or
+change the port in `.env`.
 
-If you have a port conflict, typically this means you already have a process using that same port. \
-To resolve, find the port you have in use (i.e. `3999`) and edit your `.env` file to use a different port.
+## HTTPS works from outside, but not from your own network
 
-```bash
-$ netstat -anl | grep 3999
-tcp46      0      0  *.3999                 *.*                    LISTEN
-```
+Your domain points at your public IP, and many routers don't route traffic from inside back to it. Test
+from outside (a phone on mobile data). For use at home, point the name at the host's local address in your
+local DNS, or turn on "NAT loopback" on the router.
 
-## Containers not starting (hanging on start)
+## Containers won't start
 
-Occasionally, docker can get **stuck** and not allow new containers to start. If this happens, simply restart your docker daemon and try again.
+Docker sometimes gets stuck. Restart it and try again, e.g. `sudo systemctl restart docker`.
 
-```bash
-$ sudo systemctl restart docker
-```
+## The API and the node are out of step
 
-## API Missing Parent Block Error
-
-If the Stacks blockchain is no longer syncing blocks, and the API reports an error similar to this:\
-`Error processing core node block message DB does not contain a parent block at height 1970 with index_hash 0x3367f1abe0ee35b10e77fbcaa00d3ca452355478068a0662ec492bb30ee0f13e"`,\
-The API (and by extension the DB) is out of sync with the blockchain. \
-To recover, re-seed both the chainstate and the API database from the same Hiro archive snapshot
-(or resync from genesis):
+If the node stops syncing and the API logs something like
+`DB does not contain a parent block at height 1970`, the API's database no longer matches the chain. Start
+both again from the same snapshot:
 
 ```bash
 docker compose --profile '*' down
 docker compose run --rm seed
 docker compose up -d
+# sbd: sbd stop && sbd seed && sbd start
 ```
 
-## Missing bit_xor
+To sync from scratch instead, run `docker compose run --rm reset` (or `sbd reset`) before starting.
 
-If the `stacks-blockchain-api` logs `function bit_xor(integer) does not exist`, its database is
-PostgreSQL 13, which the API no longer supports. The `pg-upgrade` job upgrades from 16 and later only,
-so re-seed the database (and the chainstate) from a Hiro archive snapshot instead:
+## BNS data
 
-```bash
-docker compose --profile '*' down
-docker compose run --rm seed
-docker compose up -d
-```
-
-## Database issues
-
-For the various postgres/sync issues, it may be easier to delete this network's data and resync, from
-genesis or from a Hiro archive snapshot. The most common one looks like
-`Error: DB does not contain a parent block at height xxxxx`.
-
-```bash
-docker compose --profile '*' down
-docker compose run --rm reset             # then a genesis sync on the next start, or:
-docker compose run --rm seed --dry-run    # the snapshot pair (chainstate + API dump of one date) it would use
-docker compose run --rm seed              # asks before replacing data; --yes (or CONFIRM=yes) to skip
-docker compose up -d
-# sbd: sbd stop && sbd reset (or sbd seed) && sbd start
-```
-
-The seed needs room for the downloaded archives (about 360 GB for mainnet; set `SEED_DOWNLOAD_DIR` to
-use another volume) plus the restored data; see [Requirements](./requirements.md). Nothing is replaced
-until both files are downloaded, verified and restored.
+Only needed when syncing from scratch: uncomment `BNS_IMPORT_DIR` in `.env` and run
+`docker compose run --rm bns` (or `sbd bns`) first. A snapshot already includes it.

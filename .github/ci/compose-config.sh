@@ -36,12 +36,12 @@ for n in mainnet testnet; do
 done
 unset COMPOSE_PROFILES
 
-# refactor/12 acceptance 5: no secret from .env reaches a monitoring container. postgres-exporter needs
+# No secret from .env reaches a monitoring container. postgres-exporter needs
 # the database credentials and Grafana its own admin password; nothing else may carry a secret.
 total=$((total + 1))
 secrets_env="$(mktemp)"
 { cat "${TMP}/.env"; echo "SIGNER_PRIVATE_KEY=sbd-secret-signer"; echo "TESTNET_SIGNER_PRIVATE_KEY=sbd-secret-tsigner"
-  echo "AUTH_TOKEN=sbd-secret-auth"; echo "BTC_RPC_PASS=sbd-secret-btc"; echo "GRAFANA_ADMIN_PASSWORD=sbd-secret-grafana"; } > "${secrets_env}"
+  echo "AUTH_TOKEN=sbd-secret-auth"; echo "GRAFANA_ADMIN_PASSWORD=sbd-secret-grafana"; } > "${secrets_env}"
 leaks=$(NETWORK=mainnet COMPOSE_PROFILES='*' docker compose --env-file "${secrets_env}" -f "${REPO}/compose.yaml" config --format json \
 	| python3 -I -c '
 import sys, json

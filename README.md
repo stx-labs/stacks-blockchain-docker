@@ -3,103 +3,99 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Pull Requests Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg?style=flat)](http://makeapullrequest.com)
 
-Run a Stacks node, and optionally the Stacks Blockchain API, a signer, a proxy and monitoring, with
-Docker Compose.
+Runs a Stacks blockchain node and the Stacks Blockchain API with Docker Compose. Optionally, it may also run:
 
-⚠️ **[Docker Compose `2.24.0` or newer is required](./docs/docker.md)** (`2.27.2` or later recommended).
-Mainnet needs about **1.15 TB** of disk for the node and the API ([requirements](./docs/requirements.md)).
+- _stacks-signer_ for stackers who sign blocks
+- _Caddy_ proxy to expose the API externally
+- monitoring with _Prometheus_ and _Grafana_
 
-There are two equal ways to run it, and you can switch between them at any time:
+You need **[Docker Compose 2.24.0 or newer](./docs/docker.md)**, and for mainnet **well over a terabyte**
+of disk, with room to grow as the chain grows ([requirements](./docs/requirements.md)). Starting from a
+snapshot will check your free space against the current snapshot's size first.
 
-- **Plain Docker Compose**, from the repo root. Everything works this way; nothing else is needed.
-- **`sbd`**, an optional helper that runs the same compose commands and adds preflight checks
-  (`sbd doctor`), validation and `sbd plan <command>`, which prints exactly what a command would do.
+You can run it two ways, and switch at any time. Both use the same settings file, `.env`:
 
-All settings live in `.env`, which both read. The [usage guide](./docs/usage.md) has every task side
-by side.
+- **Docker Compose** on its own. Everything works this way.
+- **`sbd`**, an optional helper. It runs the same Compose commands, and adds setup questions, checks and a live dashboard.
 
 ## Quickstart
 
+Clone the repo, then:
+
 ```bash
-git clone https://github.com/stx-labs/stacks-blockchain-docker && cd stacks-blockchain-docker
-cp sample.env .env      # NETWORK=mainnet and COMPOSE_PROFILES=node,api by default
-# or, with sbd: sbd init  (asks step by step, generates the secrets, writes .env)
+cp sample.env .env          # mainnet, node and API
+docker compose up -d        # syncs from scratch; see "Start from a snapshot" for the faster way
 ```
 
-| | Plain Docker Compose | `sbd` |
+Or with `sbd`, which asks a few questions, writes `.env` and can download a snapshot for you:
+
+```bash
+./scripts/build-sbd.sh      # builds ./sbd (with Go, or with Docker if Go isn't installed)
+./sbd init
+```
+
+| | Docker Compose | `sbd` |
 |---|---|---|
-| Check the host | — | `sbd doctor` |
-| Start | `docker compose up -d` | `sbd start` (or `sbd start --network testnet --with signer`) |
-| Status | `docker compose ps` | `sbd status` |
+| Check the host | | `sbd doctor` |
+| Start | `docker compose up -d` | `sbd start` |
+| Status | `docker compose ps` | `sbd status`, or `sbd ui` for the dashboard |
 | Logs | `docker compose logs -f` | `sbd logs` |
-| Stop (graceful, node first) | `docker compose --profile '*' down` | `sbd stop` |
+| Stop (node first) | `docker compose --profile '*' down` | `sbd stop` |
 
-For mainnet, follow your own Bitcoin node if you can (`BTC_HOST`, `BTC_P2P_PORT`): the default public
-peer is shared by many nodes and often busy ([requirements](./docs/requirements.md#bitcoin-node)).
+**Choose the optional services** with `COMPOSE_PROFILES` in `.env`: add `signer` (it also needs
+`SIGNER_PRIVATE_KEY`), `proxy` or `monitoring` to `node,api`.
 
-Services are chosen with `COMPOSE_PROFILES` in `.env`: `node` and `api` (the API and postgres) always run,
-plus any of `signer`,
-`proxy` (Caddy) and `monitoring` (Prometheus and Grafana). A signer also needs its private key in
-`.env` (`SIGNER_PRIVATE_KEY`, or `TESTNET_SIGNER_PRIVATE_KEY` on testnet).
+**Use your own Bitcoin node** if you can (`BTC_HOST`, `BTC_P2P_PORT`). The default public one is shared by many nodes.
 
-Get `sbd` from the repo's [GitHub Releases](https://github.com/stx-labs/stacks-blockchain-docker/releases)
-(Linux x86-64 for now), run it as an image, or build it from source; see
-[Getting `sbd`](./docs/usage.md#plain-docker-compose-and-sbd).
+## Start from a snapshot
 
-## Seed from the Hiro archive instead of syncing from genesis
+Syncing mainnet from scratch takes weeks. The `seed` job downloads a recent
+[Hiro Archive](https://docs.hiro.so/hiro-archive) snapshot instead, which takes a few hours.
 
-A sync from genesis takes weeks on mainnet: a test node reached height 334,000 of about 9.4 million in
-41 hours (2026-11). The `seed` job restores the chainstate and the API database from a
-[Hiro Archive](https://docs.hiro.so/hiro-archive) snapshot instead. It runs in a container, so the host
-needs nothing but Docker.
+With Docker Compose:
 
 ```bash
-docker compose --profile '*' down          # the seed refuses to run while the stack is up
-docker compose run --rm seed --dry-run     # the snapshot it would use, sizes, free space
-docker compose run --rm seed               # asks before replacing data; --yes to skip
+docker compose --profile '*' down          # the stack must be stopped
+docker compose run --rm seed --dry-run     # shows the snapshot, its size, your free space and whether it fits
+docker compose run --rm seed               # asks first if there's data to replace
 docker compose up -d
-# with sbd: sbd stop && sbd seed --dry-run && sbd seed && sbd start
 ```
 
-- Downloads the chainstate and the API dump of the same date in parallel, with several ranged
-  connections per file (`SEED_CONNECTIONS`, default 4). It verifies them while downloading, and resumes
-  an interrupted download.
-- Replaces the existing data only once both are restored; a failure leaves the old data as it was.
-- Archives you already have go in `SEED_DOWNLOAD_DIR` (default `./persistent-data/seed-downloads`):
-  `docker compose run --rm seed --chainstate <file> --pgdump <file>`, with the chainstate as `.tar.zst`,
-  `.tar.gz`, `.tar.xz` or `.tar`.
-- **Mainnet:** one API index (`nft_events_asset_identifier_index`) takes about 19 hours to rebuild.
-  Set `SEED_DEFER_INDEXES=nft_events_asset_identifier_index` in `.env` (or pass `--defer-index`): the
-  stack then starts as soon as everything else is restored, about 2 hours, and the `build-indexes` job
-  builds that index in the background while the API runs. Until it finishes, NFT-mint queries by asset
-  identifier are slow. **Don't run `VACUUM` or `ANALYZE` on `nft_events` while it builds**: postgres
-  cancels the build as a deadlock and it starts over.
+With `sbd`, `sbd init` offers it during setup.
+Later, run `sbd stop && sbd seed && sbd start` (`sbd seed --dry-run` to check first).
+
+It checks there's room first, and the download resumes if it's interrupted. Old data is only replaced once the new data is ready.
+
+### On mainnet, one API index takes many hours to build
+
+Set `SEED_DEFER_INDEXES=nft_events_asset_identifier_index` to start the stack without waiting (`sbd init` does this for you); the index is then built in the background.
+
+More in [Usage](./docs/usage.md).
 
 ## Accessing the services
 
-The node first downloads the Bitcoin headers, which takes several minutes; until then `/v2/info`
-doesn't answer. Follow the progress with `docker compose logs -f stacks-blockchain` (or `sbd logs
-stacks-blockchain`).
+After a start, the node first downloads Bitcoin headers before opening the HTTP port.
 
 ```bash
-curl -sL localhost:20443/v2/info | jq     # stacks-blockchain
-curl -sL localhost:3999/extended | jq     # stacks-blockchain-api
-curl -sL localhost/v2/info | jq           # through the proxy (proxy profile)
+curl -sL localhost:20443/v2/info | jq     # the node
+curl -sL localhost:3999/extended | jq     # the API
+curl -sL localhost/v2/info | jq           # through the proxy
 ```
 
-Everything listens on this host only, except the node's P2P port. To serve the API to other machines,
-add the `proxy` profile (Caddy: HTTP on port 80, and HTTPS with `PROXY_TLS=1`); see
-[Exposing services](./docs/usage.md#exposing-services).
+- Only the node's P2P port is open to other machines.
+- To share the API, add the `proxy` profile (HTTP on
+  port 80; HTTPS with `PROXY_TLS=1`).
+
+See [Exposing services](./docs/usage.md#exposing-services).
 
 ## Documentation
 
-- [Requirements](./docs/requirements.md): host, disk, Docker Desktop advice
+- [Requirements](./docs/requirements.md): hardware, disk, Bitcoin node
 - [Docker setup](./docs/docker.md)
-- [Configuration](./docs/config.md): `.env` and the node/signer config overrides
-- [Usage](./docs/usage.md): every task with plain Compose and with `sbd`
-- [Upgrading](./docs/upgrade.md): new image versions, PostgreSQL majors, older installs
+- [Configuration](./docs/config.md): `.env` and node settings
+- [Usage](./docs/usage.md): every task, with Compose and with `sbd`
+- [Upgrading](./docs/upgrade.md): new versions, and installs that used `manage.sh`
 - [Monitoring](./docs/monitoring.md)
 - [Common issues](./docs/issues.md)
 
-`./manage.sh`, the original script, was removed (2026-11): plain `docker compose` or `sbd` replace it,
-and [Usage](./docs/usage.md#from-managesh) maps its commands.
+`manage.sh` has been removed. [Usage](./docs/usage.md#from-managesh) shows what replaces each of its commands.

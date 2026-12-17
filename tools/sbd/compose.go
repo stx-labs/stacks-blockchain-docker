@@ -107,6 +107,20 @@ func (d execDocker) Output(args []string) ([]byte, error) {
 	return out, nil
 }
 
+// stderrReader runs a command for what it writes to stderr, where compose reports progress (and a dry
+// run's decisions). Optional: a Docker without it just doesn't get those checks.
+type stderrReader interface {
+	Stderr(args []string) ([]byte, error)
+}
+
+func (d execDocker) Stderr(args []string) ([]byte, error) {
+	cmd := d.cmd(args)
+	var stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = io.Discard, &stderr
+	err := cmd.Run()
+	return stderr.Bytes(), err
+}
+
 // Container is one row of `docker compose ps --format json`.
 type Container struct {
 	Service string `json:"Service"`
