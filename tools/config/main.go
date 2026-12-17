@@ -67,7 +67,7 @@ func run(confRoot string, getenv func(string) string) error {
 		}
 	}
 	if s.Profiles["monitoring"] {
-		if err := os.MkdirAll(filepath.Join(confRoot, "monitoring"), 0o755); err != nil {
+		if err := mkdirLike(filepath.Join(confRoot, "monitoring")); err != nil {
 			return err
 		}
 		if err := writeAtomic(filepath.Join(confRoot, "monitoring", "prometheus.yml"), RenderPrometheus(s), 0o644); err != nil {
@@ -102,7 +102,7 @@ func renderProxy(confRoot string, s Settings) error {
 		}
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+	if err := mkdirLike(filepath.Dir(dest)); err != nil {
 		return err
 	}
 	if err := writeAtomic(dest, RenderProxy(s), 0o644); err != nil {
@@ -138,7 +138,7 @@ func renderAlerting(confRoot string, s Settings) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := mkdirLike(dir); err != nil {
 		return err
 	}
 	if err := writeAtomic(dest, out, 0o644); err != nil {
@@ -224,12 +224,12 @@ func moveLegacy(dest, overridesName string) error {
 func writeAtomic(dest string, data []byte, mode os.FileMode) error {
 	// Unchanged content is left alone, so a file's time says when its content last changed: sbd ui
 	// compares the rendered Config.toml's with stacks-core's start (owner, 2026-12-14)
+	dir := filepath.Dir(dest)
 	if old, err := os.ReadFile(dest); err == nil && bytes.Equal(old, data) {
-		if fi, err := os.Stat(dest); err == nil && fi.Mode().Perm() == mode.Perm() {
+		if fi, err := os.Stat(dest); err == nil && fi.Mode().Perm() == mode.Perm() && sameOwner(dest, dir) {
 			return nil
 		}
 	}
-	dir := filepath.Dir(dest)
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(dest)+".*")
 	if err != nil {
 		return err
@@ -245,10 +245,42 @@ func writeAtomic(dest string, data []byte, mode os.FileMode) error {
 	if err := os.Chmod(tmp.Name(), mode); err != nil {
 		return err
 	}
-	if fi, err := os.Stat(dir); err == nil {
-		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-			_ = os.Chown(tmp.Name(), int(st.Uid), int(st.Gid))
-		}
+	if uid, gid, ok := owner(dir); ok {
+		_ = os.Chown(tmp.Name(), uid, gid)
 	}
 	return os.Rename(tmp.Name(), dest)
+}
+
+// mkdirLike creates dir owned like its parent, as writeAtomic does for files: the job runs as root,
+// and conf/proxy isn't in the repo, so it was left root's, Caddyfile included (fixed 2026-12-16). A dir
+// left root's by an earlier run is handed back the same way.
+func mkdirLike(dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	if !sameOwner(dir, filepath.Dir(dir)) {
+		if uid, gid, ok := owner(filepath.Dir(dir)); ok {
+			_ = os.Chown(dir, uid, gid)
+		}
+	}
+	return nil
+}
+
+func owner(path string) (int, int, bool) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return 0, 0, false
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, 0, false
+	}
+	return int(st.Uid), int(st.Gid), true
+}
+
+// sameOwner: a and b have the same owner, or it can't be told
+func sameOwner(a, b string) bool {
+	ua, ga, oka := owner(a)
+	ub, gb, okb := owner(b)
+	return !oka || !okb || (ua == ub && ga == gb)
 }

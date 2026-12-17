@@ -343,3 +343,14 @@ func TestWriteAtomicUnchanged(t *testing.T) {
 		t.Error("changed content was not written")
 	}
 }
+
+// The proxy's directory isn't in the repo: the job creates it, nested dirs included
+func TestMkdirLikeCreates(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "conf", "proxy")
+	if err := mkdirLike(dir); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() || !sameOwner(dir, filepath.Dir(dir)) {
+		t.Fatalf("%v %v", fi, err)
+	}
+}
