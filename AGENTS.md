@@ -39,6 +39,7 @@ services (signer, proxy, monitoring), plus `sbd`, an optional helper CLI.
 
 ## Versions
 
+- There are no release tags: a version is a commit on the default branch. Users update with `git pull`.
 - The image versions in `sample.env` are tested together. Bump them as a set: check with
   `tools/check-versions.sh`, sync the templates for the new stacks-core tag, run the checks below.
 - Read the release notes first. Some stacks-core releases are hard forks that must be installed before
@@ -76,6 +77,10 @@ services (signer, proxy, monitoring), plus `sbd`, an optional helper CLI.
 - The description says what changed, why, and how it was tested: which networks and profiles, plain
   Compose or `sbd`, a fresh install or an upgrade.
 - Update `sample.env`, `docs/config.md` and the other docs in the same PR as the change.
+- Add an entry to `CHANGELOG.md` in the same PR for anything a user notices when updating: a setting,
+  command or default that changes or goes away, an image version, a data or database migration. Date it
+  by the merge, newest first, and mark what users must do with **Action required**. Internal changes
+  (CI, tests, refactors) don't need one.
 - CI must pass. Don't add workflows that push commits, create branches or open pull requests, or make external calls e.g. (`curl -s <domain> | bash`)
 - When fixing an issue, link the issue in the PR description.
 
