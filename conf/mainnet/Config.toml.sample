@@ -14,7 +14,6 @@ auth_token = '1234'
 private_neighbors = false
 
 [node]
-bootstrap_node = '02196f005965cebe6ddc3901b7b1cc1aa7a88f305bb8c5893456b8f9a605923893@seed.mainnet.hiro.so:20444'
 p2p_bind = '0.0.0.0:20444'
 prometheus_bind = '0.0.0.0:9153'
 rpc_bind = '0.0.0.0:20443'

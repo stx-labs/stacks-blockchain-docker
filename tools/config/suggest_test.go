@@ -137,3 +137,13 @@ func TestRunSuggestFindsTheLegacyFile(t *testing.T) {
 		t.Errorf("no suggestion beside existing overrides: %v", err)
 	}
 }
+
+// Default seeds aren't carried over (they apply anyway); a seed of the user's own is (owner, 2026-12-22)
+func TestSuggestSeeds(t *testing.T) {
+	if !onlyDefaultSeeds(strings.Join(defaultSeeds, ",")) || !onlyDefaultSeeds(" "+defaultSeeds[0]+" ") {
+		t.Error("the defaults, all or some, are default seeds")
+	}
+	if onlyDefaultSeeds(defaultSeeds[0]+",02aa@seed.example.org:20444") || onlyDefaultSeeds("") || onlyDefaultSeeds(nil) {
+		t.Error("a list with a seed of the user's own is theirs")
+	}
+}

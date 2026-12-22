@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -160,6 +161,29 @@ func findLegacy(dir string) (string, []byte, error) {
 
 // Suggest returns the overrides that turn today's rendered config into the legacy one, minus the
 // network definition, the keys rendered from .env and the rendered observers.
+// defaultSeeds are stacks-core's built-in mainnet seeds (ConfigFile::mainnet() in stackslib/src/config),
+// used when a mainnet config sets no bootstrap_node, as this repo's doesn't (owner, 2026-12-22).
+var defaultSeeds = []string{
+	"02196f005965cebe6ddc3901b7b1cc1aa7a88f305bb8c5893456b8f9a605923893@seed.mainnet.hiro.so:20444",
+	"02539449ad94e6e6392d8c1deb2b4e61f80ae2a18964349bc14336d8b903c46a8c@cet.stacksnodes.org:20444",
+	"02ececc8ce79b8adf813f13a0255f8ae58d4357309ba0cedd523d9f1a306fcfb79@sgt.stacksnodes.org:20444",
+	"0303144ba518fe7a0fb56a8a7d488f950307a4330f146e1e1458fc63fb33defe96@est.stacksnodes.org:20444",
+}
+
+// onlyDefaultSeeds: a bootstrap_node value whose every entry is one of the default seeds.
+func onlyDefaultSeeds(v any) bool {
+	str, ok := v.(string)
+	if !ok || strings.TrimSpace(str) == "" {
+		return false
+	}
+	for _, e := range strings.Split(str, ",") {
+		if !slices.Contains(defaultSeeds, strings.TrimSpace(e)) {
+			return false
+		}
+	}
+	return true
+}
+
 func Suggest(legacy, tmpl, upstream []byte, s Settings) (Suggestion, error) {
 	var sg Suggestion
 	old, err := parse(legacy, "the legacy Config.toml")
@@ -177,6 +201,11 @@ func Suggest(legacy, tmpl, upstream []byte, s Settings) (Suggestion, error) {
 	network, err := parse(upstream, "the upstream network definition")
 	if err != nil {
 		return sg, err
+	}
+	// A seed list of stacks-core's own default seeds isn't the user's choice: the rendered config leaves
+	// bootstrap_node out so the defaults apply, and carrying the old list over would pin it
+	if node, ok := old["node"].(map[string]any); ok && onlyDefaultSeeds(node["bootstrap_node"]) {
+		delete(node, "bootstrap_node")
 	}
 	over := map[string]any{}
 	d := differ{env: envKeys(s.Network), sg: &sg}
