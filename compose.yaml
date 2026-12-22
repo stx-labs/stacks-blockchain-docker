@@ -534,6 +534,7 @@ services:
     volumes:
       - ./conf/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./conf/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - ./conf/monitoring/grafana/dashboards-local:/var/lib/grafana/dashboards-local:ro
       - grafana-data:/var/lib/grafana
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]

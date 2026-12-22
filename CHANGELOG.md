@@ -4,6 +4,14 @@ What changes for you when you update this repo (`git pull`), newest first. There
 each entry is dated by when it reached the default branch. **Action required** marks what you must do;
 everything else applies on its own at the next start.
 
+## Not yet on the default branch
+
+- Your own Grafana dashboards and alert rules have a place that updates don't touch:
+  `conf/monitoring/grafana/dashboards-local/` and `conf/monitoring/rules-local/` (ignored by git). If you
+  edited the shipped dashboard or rule files, move your changes there ([Monitoring](./docs/monitoring.md)).
+- The docs, `sbd`, the alerts and the Grafana dashboard say stacks-core for the node's software; the
+  dashboard "Stacks node" is now "stacks-core". The service keeps its name, `stacks-blockchain`.
+
 ## 2026-12-18
 
 - **No downloadable binaries or `sbd` image any more.** Build `sbd` from the checkout with

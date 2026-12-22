@@ -32,8 +32,18 @@ Grafana has three dashboards in the **Stacks** folder:
 - **Stacks containers:** CPU, memory, disk and network per container.
 - **Stacks host:** disk space, memory and load.
 
-They're read-only: save a copy to change one. The stacks-core panels stay empty for the first few minutes,
-while it downloads Bitcoin headers.
+The stacks-core panels stay empty for the first few minutes, while it downloads Bitcoin headers.
+
+### Your own dashboards
+
+The shipped dashboards are read-only, and updates (`git pull`) replace them. Don't edit their files in
+`conf/monitoring/grafana/dashboards/`. To change one, either:
+
+- **Save a copy in Grafana** ("Save as"). It's kept in Grafana's volume, so updates leave it alone, but it
+  doesn't get the shipped improvements, and `docker compose down -v` deletes it.
+- **Keep it as a file** in `conf/monitoring/grafana/dashboards-local/`. Git ignores that folder, so updates
+  and `down -v` leave it alone; Grafana shows it in a **Local** folder. Give it its own `uid`
+  ([details](../conf/monitoring/grafana/dashboards-local/README.md)).
 
 Prometheus collects from stacks-core, the API, the signer (if running), postgres, the containers and the
 host, and keeps 30 days of data (`PROMETHEUS_RETENTION`).
@@ -53,6 +63,10 @@ Alerts show in Prometheus (Alerts) and on the stacks-core dashboard:
 | `StacksTargetDown` | something can't be scraped for 15 minutes |
 | `ContainerRestarting`, `ContainerMemoryHigh` | a container keeps restarting, or uses over 90% of memory |
 | `HostDiskSpaceLow` | a disk has less than 10% free |
+
+Your own alert rules go in `conf/monitoring/rules-local/` (ignored by git, loaded next to the shipped ones).
+Don't edit `conf/monitoring/rules/stacks.yml`: updates replace it
+([details](../conf/monitoring/rules-local/README.md)).
 
 ### Notifications
 

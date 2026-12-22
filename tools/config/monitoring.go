@@ -71,7 +71,8 @@ func RenderPrometheus(s Settings) []byte {
 	b.WriteString("global:\n  scrape_interval: 30s\n  evaluation_interval: 30s\n")
 	fmt.Fprintf(&b, "  # application jobs: PROMETHEUS_APP_SCRAPE_INTERVAL=%s\n", s.AppScrapeInterval)
 	fmt.Fprintf(&b, "  external_labels:\n    network: %s\n", s.Network)
-	b.WriteString("rule_files:\n  - /etc/prometheus/rules/*.yml\n")
+	// rules-local holds the user's own rules (ignored by git, so updates don't touch them)
+	b.WriteString("rule_files:\n  - /etc/prometheus/rules/*.yml\n  - /etc/prometheus/rules-local/*.yml\n")
 	b.WriteString("scrape_configs:\n")
 	for _, t := range s.ScrapeTargets() {
 		fmt.Fprintf(&b, "  - job_name: %s\n", t.job)

@@ -36,6 +36,11 @@ conf/*/*.legacy*
 
 # config job: rendered Prometheus config
 conf/monitoring/prometheus.yml
+# Your own dashboards and alert rules (each folder's README.md is tracked)
+conf/monitoring/grafana/dashboards-local/*
+!conf/monitoring/grafana/dashboards-local/README.md
+conf/monitoring/rules-local/*
+!conf/monitoring/rules-local/README.md
 conf/monitoring/grafana/provisioning/alerting/stacks.json
 conf/nginx/proxy.conf
 conf/proxy/Caddyfile
