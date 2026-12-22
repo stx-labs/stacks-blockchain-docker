@@ -7,7 +7,8 @@
 #   - every image has an exact version, also when .env doesn't set it; a version default in
 #     compose.yaml matches sample.env's
 #   - privileged mode, host PID or network, devices and host /var/run only for the exporters that need them
-#   - every variable compose.yaml reads is in sample.env and mentioned in the docs
+#   - every variable compose.yaml reads is in sample.env and mentioned in the docs (an older name kept as
+#     a fallback, ${NEW:-${OLD:-default}}, only in the docs)
 set -euo pipefail
 
 REPO="$(cd -- "$(dirname "${0}")/../.." >/dev/null 2>&1 ; pwd -P)"
@@ -62,8 +63,18 @@ compose = open(os.path.join(repo, "compose.yaml")).read()
 sample = open(os.path.join(repo, "sample.env")).read()
 docs = open(os.path.join(repo, "README.md")).read() + "".join(
     open(os.path.join(repo, "docs", f)).read() for f in sorted(os.listdir(os.path.join(repo, "docs"))) if f.endswith(".md"))
+# A setting's older name, read as the fallback of its current one (${NEW:-${OLD:-default}}): kept out of
+# sample.env on purpose, but still mentioned in the docs
+legacy = {"STACKS_BLOCKCHAIN_VERSION": "STACKS_CORE_VERSION"}
 for m in re.finditer(r"(?<!\$)\$\{([A-Z][A-Z0-9_]*)(?::?[-?]([^}]*))?\}", compose):
     var, default = m.group(1), m.group(2)
+    nested = re.match(r"\$\{([A-Z][A-Z0-9_]*):?-(.*)$", default or "")
+    if nested and nested.group(1) in legacy:
+        old, default = nested.group(1), nested.group(2)
+        if legacy[old] != var:
+            fails.append(f"{old}: listed as the older name of {legacy[old]}, but read as {var}'s fallback")
+        if not re.search(rf"\b{old}\b", docs):
+            fails.append(f"{old}: the older name of {var}, not mentioned in README.md or docs/")
     s = re.search(rf"^#? ?{var}=(.*)$", sample, re.M)
     if not s:
         fails.append(f"{var}: read by compose.yaml, missing from sample.env")

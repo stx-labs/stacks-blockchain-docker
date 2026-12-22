@@ -75,7 +75,9 @@ func TestBadInputExits2(t *testing.T) {
 		"no network":   {},
 		"mocknet":      {"NETWORK": "mocknet"},
 		"no pins":      {"NETWORK": "mainnet"},
-		"bad pg major": {"NETWORK": "mainnet", "POSTGRES_VERSION": "x", "STACKS_BLOCKCHAIN_VERSION": "4.0.4", "STACKS_BLOCKCHAIN_API_VERSION": "9.7.0"},
+		"bad pg major": {"NETWORK": "mainnet", "POSTGRES_VERSION": "x", "STACKS_CORE_VERSION": "4.0.4", "STACKS_BLOCKCHAIN_API_VERSION": "9.7.0"},
+		// the stacks-core pin's older name still counts (it gets past the pins, to the pg major)
+		"bad pg major, old pin name": {"NETWORK": "mainnet", "POSTGRES_VERSION": "x", "STACKS_BLOCKCHAIN_VERSION": "4.0.4", "STACKS_BLOCKCHAIN_API_VERSION": "9.7.0"},
 	} {
 		err := runSeed(t.Context(), []string{"--dry-run"}, func(k string) string { return env[k] })
 		if ee, ok := err.(exitError); !ok || ee.code != 2 {

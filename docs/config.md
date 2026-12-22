@@ -76,7 +76,7 @@ The templates come from stacks-core's own samples (`conf/upstream/`). Update the
 | `SEED_CONNECTIONS` | Parallel connections per file while downloading a snapshot. 4 fills a 1 Gbit/s link | `4` |
 | `SEED_RESTORE_JOBS` | Parallel jobs restoring the API database from a snapshot | the CPU count, at most 8 |
 | `SEED_PG_MAINTENANCE_MEM` | Memory postgres may use per index build while restoring a snapshot | `1GB` |
-| `STACKS_BLOCKCHAIN_VERSION` | stacks-core image version. To change it: `sbd update stacks-blockchain --version <version>` | the version in `sample.env` |
+| `STACKS_CORE_VERSION` | stacks-core image version (`STACKS_BLOCKCHAIN_VERSION` before, still read). To change it: `sbd update stacks-blockchain --version <version>` | the version in `sample.env` |
 | `STACKS_SIGNER_VERSION` | stacks-signer image version. Keep it on stacks-core's version, updating stacks-core first: `sbd update stacks-signer --version <version>` | the version in `sample.env` |
 | `STACKS_BLOCKCHAIN_API_VERSION` | stacks-blockchain-api image version. To change it: `sbd update stacks-blockchain-api --version <version>` | the version in `sample.env` |
 | `CADDY_VERSION` | The proxy's image version (Caddy) | the version in `sample.env` |

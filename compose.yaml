@@ -55,7 +55,7 @@ services:
 
   ## Validates the rendered config with the pinned stacks-core before it starts (catches an outdated template it would reject)
   config-check:
-    image: ghcr.io/stacks-network/stacks-core:${STACKS_BLOCKCHAIN_VERSION:-4.1.0}
+    image: ghcr.io/stacks-network/stacks-core:${STACKS_CORE_VERSION:-${STACKS_BLOCKCHAIN_VERSION:-4.1.0}}
     restart: "no"
     profiles: [node]
     entrypoint: ["/bin/stacks-node", "check-config", "--config", "/src/stacks-blockchain/Config.toml"]
@@ -156,7 +156,7 @@ services:
         condition: service_healthy
 
   stacks-blockchain:
-    image: ghcr.io/stacks-network/stacks-core:${STACKS_BLOCKCHAIN_VERSION:-4.1.0}
+    image: ghcr.io/stacks-network/stacks-core:${STACKS_CORE_VERSION:-${STACKS_BLOCKCHAIN_VERSION:-4.1.0}}
     container_name: stacks-blockchain
     restart: on-failure
     profiles: [node]
@@ -290,6 +290,7 @@ services:
     profiles: [seed]
     environment:
       - NETWORK
+      - STACKS_CORE_VERSION
       - STACKS_BLOCKCHAIN_VERSION
       - STACKS_BLOCKCHAIN_API_VERSION
       - POSTGRES_VERSION

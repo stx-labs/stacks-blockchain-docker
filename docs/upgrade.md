@@ -1,7 +1,8 @@
 # Upgrades
 
-The image versions are set in `.env`: `STACKS_BLOCKCHAIN_VERSION`, `STACKS_SIGNER_VERSION`,
-`STACKS_BLOCKCHAIN_API_VERSION` and `POSTGRES_VERSION`.
+The image versions are set in `.env`: `STACKS_CORE_VERSION`, `STACKS_SIGNER_VERSION`,
+`STACKS_BLOCKCHAIN_API_VERSION` and `POSTGRES_VERSION`. An older `.env` names the first one
+`STACKS_BLOCKCHAIN_VERSION`: that still works, and `sbd update` or `sbd migrate` renames it.
 
 ## New versions
 

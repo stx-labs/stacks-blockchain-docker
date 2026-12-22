@@ -27,7 +27,7 @@ type updatable struct {
 }
 
 var updatables = map[string]updatable{
-	"node": {"stacks-blockchain", "STACKS_BLOCKCHAIN_VERSION",
+	"node": {"stacks-blockchain", "STACKS_CORE_VERSION",
 		"stacks-core stops (up to STACKS_SHUTDOWN_TIMEOUT) and restarts; the API and signer wait for it"},
 	"api": {"stacks-blockchain-api", "STACKS_BLOCKCHAIN_API_VERSION",
 		"stacks-core holds its tip while the API restarts (a database migration can take minutes), then catches up"},
@@ -35,6 +35,35 @@ var updatables = map[string]updatable{
 		"the signer misses signatures while it restarts"},
 	"proxy": {"proxy", "CADDY_VERSION",
 		"the API is unreachable through the proxy while it restarts"},
+}
+
+// legacyPins are a pin's older names, which compose.yaml still reads (owner, 2026-12-22: the stacks-core
+// pin was STACKS_BLOCKCHAIN_VERSION, next to STACKS_CORE_RPC_PORT and STACKS_CORE_P2P_PORT).
+var legacyPins = map[string]string{"STACKS_CORE_VERSION": "STACKS_BLOCKCHAIN_VERSION"}
+
+// pinValue is a pin's value in .env, under its current or its older name.
+func pinValue(c *Ctx, key string) string {
+	if v := c.Value(key); v != "" {
+		return v
+	}
+	if old, ok := legacyPins[key]; ok {
+		return c.Value(old)
+	}
+	return ""
+}
+
+// setPin sets a pin. A .env that has it only under its older name gets that line renamed first, so the
+// file keeps one assignment, where it was.
+func setPin(c *Ctx, key, value string) []Step {
+	var p []Step
+	if old, ok := legacyPins[key]; ok && c.Env != nil {
+		_, hasOld := c.Env.Get(old)
+		_, hasNew := c.Env.Get(key)
+		if hasOld && !hasNew {
+			p = append(p, Step{RenameKey: old, RenameTo: key})
+		}
+	}
+	return append(p, Step{SetKey: key, SetValue: value})
 }
 
 // lookupUpdatable takes a compose service name (stacks-blockchain) or its short name (node).
@@ -87,12 +116,12 @@ func updatePlan(c *Ctx, args []string) (Plan, error) {
 			return nil, usagef("update: %q isn't an image tag", v)
 		}
 		// 4.0.6+ signers rely on node endpoints only 4.0.6+ nodes have: the node goes first (docs/upgrade.md)
-		if name == "signer" && newer(v, c.Value("STACKS_BLOCKCHAIN_VERSION")) {
+		if core := pinValue(c, "STACKS_CORE_VERSION"); name == "signer" && newer(v, core) {
 			return nil, usagef("update: signer %s is newer than stacks-core (%s): update stacks-core first (sbd update node --version %s)",
-				v, c.Value("STACKS_BLOCKCHAIN_VERSION"), v)
+				v, core, v)
 		}
-		if v != c.Value(u.pin) {
-			p = append(p, Step{SetKey: u.pin, SetValue: v})
+		if v != pinValue(c, u.pin) {
+			p = append(p, setPin(c, u.pin, v)...)
 		}
 	}
 	return append(p,
@@ -117,13 +146,14 @@ func updateAllPlan(c *Ctx) (Plan, error) {
 		if !strings.HasSuffix(k, "_VERSION") || k == "POSTGRES_VERSION" || want == "" {
 			continue
 		}
-		have := c.Value(k)
+		have := pinValue(c, k)
 		switch {
 		case have == want:
 		case newer(have, want):
 			p = append(p, Step{Note: fmt.Sprintf("keeping %s=%s, newer than sample.env's %s", k, have, want)})
 		default:
-			p = append(p, Step{Note: fmt.Sprintf("%s %s -> %s", k, orDefault(have, "(unset)"), want)}, Step{SetKey: k, SetValue: want})
+			p = append(p, Step{Note: fmt.Sprintf("%s %s -> %s", k, orDefault(have, "(unset)"), want)})
+			p = append(p, setPin(c, k, want)...)
 		}
 	}
 	if !slices.ContainsFunc(p, func(s Step) bool { return s.SetKey != "" }) {

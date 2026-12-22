@@ -76,6 +76,14 @@ func migratePlan(c *Ctx, args []string) (Plan, error) {
 		}
 	}
 	if c.Env != nil {
+		// A pin under its older name (STACKS_BLOCKCHAIN_VERSION) gets its current one
+		for key, old := range legacyPins {
+			_, hasOld := c.Env.Get(old)
+			_, hasNew := c.Env.Get(key)
+			if hasOld && !hasNew {
+				p = append(p, Step{RenameKey: old, RenameTo: key})
+			}
+		}
 		if lines := newSettings(c, p); len(lines) > 0 {
 			p = append(p, Step{AppendEnv: lines})
 		}
@@ -125,7 +133,7 @@ func newSettings(c *Ctx, p Plan) []string {
 	}
 	planned := map[string]bool{}
 	for _, s := range p {
-		planned[s.SetKey] = true
+		planned[s.SetKey], planned[s.RenameTo] = true, true
 	}
 	var out, desc []string
 	descShown, afterKey := false, false

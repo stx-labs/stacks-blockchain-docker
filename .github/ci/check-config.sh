@@ -13,7 +13,7 @@ source "${REPO}/.github/ci/lib.sh"
 NETWORKS=("$@")
 [ $# -eq 0 ] && NETWORKS=(mainnet testnet)
 
-NODE_IMAGE="ghcr.io/stacks-network/stacks-core:$(pin STACKS_BLOCKCHAIN_VERSION)"
+NODE_IMAGE="ghcr.io/stacks-network/stacks-core:$(pin STACKS_CORE_VERSION)"
 SIGNER_IMAGE="ghcr.io/stacks-network/stacks-signer:$(pin STACKS_SIGNER_VERSION)"
 echo "node image:   ${NODE_IMAGE}"
 echo "signer image: ${SIGNER_IMAGE}"

@@ -103,7 +103,7 @@ func Select(network string, chainListing, dumpListing string, pins Pins) (Select
 	if l != nil && (l.Date != c.Date || l.Core != c.Core || l.API != c.API) {
 		sel.Warnings = append(sel.Warnings, fmt.Sprintf(
 			"a newer snapshot exists (%s) but doesn't match the versions pinned in .env, so it is not used; "+
-				"to use it, update STACKS_BLOCKCHAIN_VERSION / STACKS_BLOCKCHAIN_API_VERSION / POSTGRES_VERSION", l))
+				"to use it, update STACKS_CORE_VERSION / STACKS_BLOCKCHAIN_API_VERSION / POSTGRES_VERSION", l))
 	}
 	if c.Core != pins.Core || c.API != pins.API {
 		sel.Warnings = append(sel.Warnings, fmt.Sprintf(

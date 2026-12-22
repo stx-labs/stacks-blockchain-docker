@@ -605,3 +605,41 @@ func TestStartAddsToARunningStack(t *testing.T) {
 		t.Errorf("remove: exit %d %q", code, errOut)
 	}
 }
+
+// sbd migrate renames the stacks-core pin's older name, and doesn't then add the new name as a
+// commented-out setting (owner, 2026-12-22)
+func TestMigrateRenamesTheOldCorePin(t *testing.T) {
+	sample := "NETWORK=mainnet\nCOMPOSE_PROFILES=node,api\n## Versions\nSTACKS_CORE_VERSION=4.1.0\n"
+	dir := project(t, "NETWORK=mainnet\nCOMPOSE_PROFILES=node,api\nSTACKS_BLOCKCHAIN_VERSION=4.0.7\n")
+	os.WriteFile(filepath.Join(dir, "sample.env"), []byte(sample), 0o644)
+	_, out, _ := sbd(t, dir, &fakeDocker{}, "plan", "migrate")
+	if !strings.Contains(out, "edit .env: rename STACKS_BLOCKCHAIN_VERSION to STACKS_CORE_VERSION\n") || strings.Contains(out, "append to .env") {
+		t.Errorf("plan:\n%s", out)
+	}
+	if code, _, errOut := sbd(t, dir, &fakeDocker{}, "migrate"); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, ".env")); string(b) != "NETWORK=mainnet\nCOMPOSE_PROFILES=node,api\nSTACKS_CORE_VERSION=4.0.7\n" {
+		t.Errorf(".env:\n%s", b)
+	}
+}
+
+// Rename keeps the value as written (quotes, inline comments) and its place; it never shadows a value
+// already set under the new name
+func TestEnvRename(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".env")
+	os.WriteFile(path, []byte("A=1\nOLD=\"4.0.7\" # pinned\nB=2\n"), 0o600)
+	e, _ := LoadEnv(path)
+	if !e.Rename("OLD", "NEW") {
+		t.Fatal("nothing renamed")
+	}
+	e.Save(false)
+	if b, _ := os.ReadFile(path); string(b) != "A=1\nNEW=\"4.0.7\" # pinned\nB=2\n" {
+		t.Errorf("got:\n%s", b)
+	}
+	os.WriteFile(path, []byte("OLD=1\nNEW=2\n"), 0o600)
+	e, _ = LoadEnv(path)
+	if e.Rename("OLD", "NEW") {
+		t.Error("renamed although NEW is set")
+	}
+}

@@ -12,7 +12,7 @@ const signerRunningPS = `{"Service":"stacks-blockchain","Name":"stacks-blockchai
 {"Service":"stacks-signer","Name":"stacks-signer","State":"running"}`
 
 func TestUpdatePlan(t *testing.T) {
-	dir := project(t, sampleEnv+"STACKS_BLOCKCHAIN_VERSION=4.0.7\nSTACKS_SIGNER_VERSION=4.0.7\nSTACKS_BLOCKCHAIN_API_VERSION=9.10.0\n")
+	dir := project(t, sampleEnv+"STACKS_CORE_VERSION=4.0.7\nSTACKS_SIGNER_VERSION=4.0.7\nSTACKS_BLOCKCHAIN_API_VERSION=9.10.0\n")
 	code, out, errOut := sbd(t, dir, &fakeDocker{}, "plan", "update", "api")
 	want := "# stacks-core holds its tip while the API restarts (a database migration can take minutes), then catches up\n" +
 		"docker compose pull stacks-blockchain-api\ndocker compose run --rm config\n" +
@@ -76,12 +76,12 @@ func TestNewer(t *testing.T) {
 
 // sbd update --all takes sample.env's versions (owner, 2026-11-23)
 func TestUpdateAll(t *testing.T) {
-	sample := sampleEnv + "STACKS_BLOCKCHAIN_VERSION=4.0.7\nSTACKS_SIGNER_VERSION=4.0.7\nSTACKS_BLOCKCHAIN_API_VERSION=9.10.0\nPOSTGRES_VERSION=18\n# CADDY_VERSION=2.11.9-alpine\n"
-	dir := project(t, "NETWORK=mainnet\nCOMPOSE_PROFILES=node,api\nSTACKS_BLOCKCHAIN_VERSION=4.0.1\nSTACKS_SIGNER_VERSION=4.0.1\n"+
+	sample := sampleEnv + "STACKS_CORE_VERSION=4.0.7\nSTACKS_SIGNER_VERSION=4.0.7\nSTACKS_BLOCKCHAIN_API_VERSION=9.10.0\nPOSTGRES_VERSION=18\n# CADDY_VERSION=2.11.9-alpine\n"
+	dir := project(t, "NETWORK=mainnet\nCOMPOSE_PROFILES=node,api\nSTACKS_CORE_VERSION=4.0.1\nSTACKS_SIGNER_VERSION=4.0.1\n"+
 		"STACKS_BLOCKCHAIN_API_VERSION=9.11.0\nPOSTGRES_VERSION=17\n")
 	os.WriteFile(filepath.Join(dir, "sample.env"), []byte(sample), 0o644)
 	code, out, errOut := sbd(t, dir, &fakeDocker{}, "plan", "update", "--all")
-	want := "# STACKS_BLOCKCHAIN_VERSION 4.0.1 -> 4.0.7\nedit .env: STACKS_BLOCKCHAIN_VERSION=4.0.7\n" +
+	want := "# STACKS_CORE_VERSION 4.0.1 -> 4.0.7\nedit .env: STACKS_CORE_VERSION=4.0.7\n" +
 		"# STACKS_SIGNER_VERSION 4.0.1 -> 4.0.7\nedit .env: STACKS_SIGNER_VERSION=4.0.7\n" +
 		"# keeping STACKS_BLOCKCHAIN_API_VERSION=9.11.0, newer than sample.env's 9.10.0\n" +
 		"# stacks-core stops (up to STACKS_SHUTDOWN_TIMEOUT); on start, it and the API migrate their data\n" +
@@ -97,5 +97,32 @@ func TestUpdateAll(t *testing.T) {
 	}
 	if code, _, errOut := sbd(t, dir, &fakeDocker{}, "plan", "update", "--all", "api"); code != 2 || !strings.Contains(errOut, "usage: sbd update --all") {
 		t.Errorf("--all with a service: exit %d %q", code, errOut)
+	}
+}
+
+// An older .env names the stacks-core pin STACKS_BLOCKCHAIN_VERSION (owner, 2026-12-22): it's still read,
+// and setting the version renames that line in place, keeping one assignment
+func TestUpdateRenamesTheOldCorePin(t *testing.T) {
+	old := "NETWORK=mainnet\nCOMPOSE_PROFILES=node,api\n# the pin\nSTACKS_BLOCKCHAIN_VERSION=4.0.7\nSTACKS_SIGNER_VERSION=4.0.7\n"
+	dir := project(t, old)
+	// The signer check reads the old name
+	if code, _, errOut := sbd(t, dir, &fakeDocker{}, "plan", "update", "signer", "--version", "4.1.0"); code != 2 || !strings.Contains(errOut, "newer than stacks-core (4.0.7)") {
+		t.Errorf("signer past the old-named pin: exit %d %q", code, errOut)
+	}
+	_, out, _ := sbd(t, dir, &fakeDocker{}, "plan", "update", "node", "--version", "4.1.0")
+	if !strings.HasPrefix(out, "edit .env: rename STACKS_BLOCKCHAIN_VERSION to STACKS_CORE_VERSION\nedit .env: STACKS_CORE_VERSION=4.1.0\n") {
+		t.Fatalf("plan:\n%s", out)
+	}
+	if code, _, errOut := sbd(t, dir, &fakeDocker{ps: runningPS}, "update", "node", "--version", "4.1.0"); code != 0 {
+		t.Fatalf("exit %d %s", code, errOut)
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, ".env"))
+	if want := strings.Replace(old, "STACKS_BLOCKCHAIN_VERSION=4.0.7", "STACKS_CORE_VERSION=4.1.0", 1); string(b) != want {
+		t.Errorf(".env:\n%s\nwant:\n%s", b, want)
+	}
+	// The same version under the old name is no edit
+	dir = project(t, old)
+	if _, out, _ := sbd(t, dir, &fakeDocker{}, "plan", "update", "node", "--version", "4.0.7"); strings.Contains(out, "edit .env") {
+		t.Errorf("same version:\n%s", out)
 	}
 }

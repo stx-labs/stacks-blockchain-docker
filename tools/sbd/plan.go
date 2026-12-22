@@ -20,6 +20,8 @@ type Step struct {
 	CreateEnv bool     `json:"create_env,omitempty"` // cp sample.env .env
 	SetKey    string   `json:"set_key,omitempty"`    // edit .env: KEY=VALUE
 	SetValue  string   `json:"set_value,omitempty"`  //
+	RenameKey string   `json:"rename_key,omitempty"` // edit .env: rename RenameKey to RenameTo, keeping the value
+	RenameTo  string   `json:"rename_to,omitempty"`  //
 	Docker    []string `json:"docker,omitempty"`     // docker <args>
 	Stdout    string   `json:"stdout,omitempty"`     // redirect docker's stdout to this file (relative to the project)
 	Gzip      bool     `json:"gzip,omitempty"`       // gzip the redirected output
@@ -39,6 +41,8 @@ func (s Step) String() string {
 		return "cp sample.env .env"
 	case s.SetKey != "":
 		return fmt.Sprintf("edit .env: %s=%s", s.SetKey, shown(s.SetKey, s.SetValue))
+	case s.RenameKey != "":
+		return fmt.Sprintf("edit .env: rename %s to %s", s.RenameKey, s.RenameTo)
 	case s.List != "":
 		return "ls -lh " + shellQuote(s.List)
 	case len(s.AppendEnv) > 0:
@@ -135,6 +139,18 @@ func (p Plan) Execute(dir string, d Docker) (int, error) {
 				}
 				backedUp = true
 				fmt.Fprintf(os.Stderr, "sbd: .env: %s=%s%s\n", s.SetKey, shown(s.SetKey, s.SetValue), note)
+			}
+		case s.RenameKey != "":
+			env, err := LoadEnv(filepath.Join(dir, ".env"))
+			if err != nil {
+				return 1, err
+			}
+			if env.Rename(s.RenameKey, s.RenameTo) {
+				if err := env.Save(!backedUp); err != nil {
+					return 1, err
+				}
+				backedUp = true
+				fmt.Fprintf(os.Stderr, "sbd: .env: renamed %s to %s\n", s.RenameKey, s.RenameTo)
 			}
 		case s.List != "":
 			if err := listFiles(projectPath(dir, s.List)); err != nil {
