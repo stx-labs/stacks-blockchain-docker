@@ -346,3 +346,59 @@ func newer(a, b string) bool {
 	}
 	return false
 }
+
+// restartServicesPlan is `sbd restart <service>...` (owner, 2026-12-22): recreate just those services, e.g.
+// stacks-core to load a re-rendered Config.toml, after re-rendering and checking the config like sbd
+// update does. A full restart would stop the whole stack.
+func restartServicesPlan(c *Ctx, args []string) (Plan, error) {
+	fs := flag.NewFlagSet("restart", flag.ContinueOnError)
+	allowDowngrade := fs.Bool("allow-downgrade", false, "")
+	pos, err := parseFlags(fs, args)
+	if err != nil {
+		return nil, err
+	}
+	up, err := running(c.Docker)
+	if err != nil {
+		return nil, err
+	}
+	var p Plan
+	var svcs, checked []string
+	for _, a := range pos {
+		svc := a
+		name, u, known := lookupUpdatable(a)
+		if known {
+			svc = u.service
+		}
+		if !slices.ContainsFunc(up, func(ct Container) bool { return ct.Service == svc }) {
+			return nil, fmt.Errorf("%s isn't running (sbd start starts everything)", svc)
+		}
+		if slices.Contains(svcs, svc) {
+			continue
+		}
+		svcs = append(svcs, svc)
+		if known {
+			p = append(p, Step{Note: u.note})
+			if ch, ok := checks[name]; ok {
+				checked = append(checked, ch)
+			}
+		}
+	}
+	// The pins apply on a recreate, so a pin set below the running version would downgrade
+	var down []string
+	for _, d := range pinDowngrades(c.Env, up) {
+		if slices.Contains(svcs, updatables[d.name].service) {
+			down = append(down, d.String())
+		}
+	}
+	if len(down) > 0 && !*allowDowngrade {
+		return nil, usagef("%s: %s. Put it back (sbd env set), or add --allow-downgrade", strings.Join(down, "; "), downgradeRisk)
+	}
+	p = append(p, compose("run", "--rm", "config"))
+	if len(checked) > 0 {
+		p = append(p, Step{Note: "if a config check fails, nothing is restarted"})
+		for _, ch := range checked {
+			p = append(p, compose("run", "--rm", "--no-deps", ch))
+		}
+	}
+	return append(p, compose(append([]string{"up", "-d", "--no-deps", "--force-recreate"}, svcs...)...)), nil
+}

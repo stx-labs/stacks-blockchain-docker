@@ -219,3 +219,38 @@ func TestUpdateRefusesADowngrade(t *testing.T) {
 		t.Errorf("upgrade:\n%s", out)
 	}
 }
+
+// sbd restart <service> recreates just that service, after re-rendering and checking the config
+// (owner, 2026-12-22); without a service it's still the full restart
+func TestRestartServices(t *testing.T) {
+	dir := project(t, sampleEnv+"STACKS_CORE_VERSION=4.1.1\n")
+	ps := `{"Service":"stacks-blockchain","Name":"stacks-blockchain","State":"running","Image":"ghcr.io/stacks-network/stacks-core:4.1.1"}
+{"Service":"grafana","Name":"stacks-grafana","State":"running","Image":"grafana/grafana-oss:13.0.2"}`
+	for _, args := range [][]string{{"node"}, {"stacks-blockchain"}} {
+		_, out, _ := sbd(t, dir, &fakeDocker{ps: ps}, append([]string{"plan", "restart"}, args...)...)
+		want := "# stacks-core stops (up to STACKS_SHUTDOWN_TIMEOUT) and restarts; the API and signer wait for it\n" +
+			"docker compose run --rm config\n# if a config check fails, nothing is restarted\n" +
+			"docker compose run --rm --no-deps config-check\ndocker compose up -d --no-deps --force-recreate stacks-blockchain\n"
+		if out != want {
+			t.Errorf("%v:\n%s\nwant:\n%s", args, out, want)
+		}
+	}
+	if _, out, _ := sbd(t, dir, &fakeDocker{ps: ps}, "plan", "restart", "grafana"); out != "docker compose run --rm config\ndocker compose up -d --no-deps --force-recreate grafana\n" {
+		t.Errorf("grafana:\n%s", out)
+	}
+	if code, _, errOut := sbd(t, dir, &fakeDocker{ps: ps}, "plan", "restart", "api"); code == 0 || !strings.Contains(errOut, "stacks-blockchain-api isn't running") {
+		t.Errorf("not running: exit %d %q", code, errOut)
+	}
+	// A pin set back below what runs is refused here too
+	dir = project(t, sampleEnv+"STACKS_CORE_VERSION=4.1.0\n")
+	if code, _, errOut := sbd(t, dir, &fakeDocker{ps: ps}, "plan", "restart", "node"); code != 2 || !strings.Contains(errOut, ".env pins 4.1.0, older than the running 4.1.1") {
+		t.Errorf("downgrade: exit %d %q", code, errOut)
+	}
+	if code, _, _ := sbd(t, dir, &fakeDocker{ps: ps}, "plan", "restart", "grafana"); code != 0 {
+		t.Errorf("another service isn't held up by stacks-core's pin: exit %d", code)
+	}
+	// No service: the full restart, as before
+	if _, out, _ := sbd(t, project(t, sampleEnv), &fakeDocker{}, "plan", "restart"); !strings.HasPrefix(out, "docker compose --profile '*' down") {
+		t.Errorf("full restart:\n%s", out)
+	}
+}

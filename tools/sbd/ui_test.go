@@ -779,7 +779,7 @@ func TestDrift(t *testing.T) {
 	}
 	// Its hash changed: .env values it renders from changed
 	m.drift.configHash = "bbb"
-	if got := problems(); !strings.Contains(got, "stacks-core's settings changed since it started: sbd update node restarts just stacks-core") || strings.Contains(got, "older configuration") {
+	if got := problems(); !strings.Contains(got, "stacks-core's settings changed since it started: sbd restart node restarts just stacks-core") || strings.Contains(got, "older configuration") {
 		t.Errorf("config job: %s", got)
 	}
 	m.drift.recreate = nil
