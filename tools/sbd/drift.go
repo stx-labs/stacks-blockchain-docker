@@ -91,7 +91,11 @@ func (m *uiModel) driftProblems(add func(lv int, format string, a ...any)) {
 	}
 	if len(stale) > 0 {
 		slices.Sort(stale)
-		add(lvWarn, "started from an older configuration: %s (sbd restart to apply)", strings.Join(stale, ", "))
+		hint := "sbd start recreates just these"
+		if slices.Contains(stale, "stacks-blockchain") {
+			hint += "; stacks-core stops cleanly first, up to STACKS_SHUTDOWN_TIMEOUT"
+		}
+		add(lvWarn, "started from an older configuration: %s (%s)", strings.Join(stale, ", "), hint)
 	}
 	for _, s := range m.shownServices() {
 		if s.Service == "stacks-blockchain" && s.State == "running" && !s.Started.IsZero() && m.drift.settingsAt.After(s.Started) {
@@ -99,6 +103,6 @@ func (m *uiModel) driftProblems(add func(lv int, format string, a ...any)) {
 		}
 	}
 	if settings {
-		add(lvWarn, "stacks-core's settings changed since it started: sbd restart to apply")
+		add(lvWarn, "stacks-core's settings changed since it started: sbd update node restarts just stacks-core to load them")
 	}
 }

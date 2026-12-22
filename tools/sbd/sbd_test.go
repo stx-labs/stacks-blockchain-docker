@@ -588,7 +588,7 @@ func TestStartAddsToARunningStack(t *testing.T) {
 		{[]string{"start", "--with", "proxy,monitoring"}, 0, ""},
 		{[]string{"start", "--with", "signer"}, 1, "adding signer changes stacks-core's config, so it needs a restart: sbd restart --with signer"},
 		{[]string{"start", "--network", "testnet"}, 1, "already running on mainnet: sbd stop, then sbd start --network testnet"},
-		{[]string{"start"}, 1, "nothing to add"},
+		{[]string{"start"}, 0, ""}, // the same profiles: up -d applies what changed
 	} {
 		os.WriteFile(filepath.Join(dir, ".env"), []byte(sampleEnv+"GRAFANA_ADMIN_PASSWORD=set\nSIGNER_PRIVATE_KEY="+strings.Repeat("ab", 32)+"\n"), 0o600)
 		d := &fakeDocker{ps: runningPS}

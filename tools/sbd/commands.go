@@ -222,7 +222,9 @@ func startPlan(c *Ctx, args []string) (Plan, error) {
 var addLive = []string{"proxy", "monitoring"}
 
 // startGuard lets sbd start add proxy or monitoring to a running stack (owner, 2026-12-14): `up -d`
-// starts the new services and leaves the rest running. Anything else on a running stack is refused.
+// starts the new services and leaves the rest running. With the same profiles it applies what an
+// update changed (owner, 2026-12-22): `up -d` recreates only the services whose definition changed,
+// the ones sbd ui lists as "started from an older configuration". Anything else is refused.
 func startGuard(c *Ctx, args []string) error {
 	up, err := running(c.Docker)
 	if err != nil || len(up) == 0 {
@@ -250,7 +252,7 @@ func startGuard(c *Ctx, args []string) error {
 	case len(removed) > 0:
 		return fmt.Errorf("already running (%s): to remove %s, sbd restart with the new options", names(up), strings.Join(removed, ", "))
 	case len(added) == 0:
-		return fmt.Errorf("already running (%s): nothing to add", names(up))
+		return nil
 	}
 	for _, p := range added {
 		if !slices.Contains(addLive, p) {

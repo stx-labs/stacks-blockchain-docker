@@ -26,6 +26,7 @@ It uses Go 1.27 or newer if you have it, and Docker otherwise.
 | First setup | `cp sample.env .env`, then edit it | `sbd init` |
 | Start | `docker compose up -d` | `sbd start` |
 | Add `proxy` or `monitoring`, also while running | add it to `COMPOSE_PROFILES`, then `docker compose up -d` | `sbd start --with monitoring` |
+| Apply what an update changed, while running | `docker compose up -d` (recreates only the services whose definition changed) | `sbd start` |
 | Change network, add the signer, or remove a service | edit `NETWORK`, `COMPOSE_PROFILES`, then `docker compose --profile '*' down` and `docker compose up -d` | `sbd restart --network testnet --with signer` |
 | Stop (stacks-core first) | `docker compose --profile '*' down` | `sbd stop` |
 | Restart | `docker compose --profile '*' down`, then `docker compose up -d` | `sbd restart` |
