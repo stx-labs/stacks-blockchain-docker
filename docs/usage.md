@@ -84,7 +84,7 @@ commit the checkout is at; PROBLEMS says when `sbd` was built from another one a
 
 - **Services:** version, state, health, uptime, CPU, memory, disk activity, restarts. With
   `SBD_UI_CHECK_RELEASES=1`, the stacks-core, signer and API versions are green when current and yellow with ↑
-  when a newer release is out (PROBLEMS then says how to update). If the check can't reach GitHub, the
+  when a newer release is out (`u` updates it, see [Upgrading](./upgrade.md#one-service-or-several)). If the check can't reach GitHub, the
   versions just show uncoloured.
 - **Chain:** stacks-core's and the API's heights, whether it's synced, peers.
 - **Host:** disk and memory use, load, and the last hour of CPU and blocks.
@@ -95,7 +95,8 @@ commit the checkout is at; PROBLEMS says when `sbd` was built from another one a
   release.
 
 Keys: `l` opens a service's log (`w` shows only warnings and errors), `s`/`x`/`r`/`p` start, stop,
-restart and pull, `e` saves the logs, and `q` quits and leaves the stack running.
+restart and pull, `u` updates (when a newer version is out), `e` saves the logs, and `q` quits and leaves
+the stack running.
 
 "Synced" means the latest block is under 5 minutes old. To compare with a public node instead, set
 `SBD_UI_REFERENCE_API=https://api.hiro.so`. Without it, the dashboard makes no outside calls.

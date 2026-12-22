@@ -17,8 +17,8 @@ import (
 // is `sbd db upgrade`.
 
 func init() {
-	Commands = append(Commands, &Command{Name: "update", Usage: "update <stacks-blockchain|stacks-blockchain-api|stacks-signer|proxy> [--version V] (or node, api, signer) | update --all",
-		Help: "Pull and recreate one service, the others keep running (--version sets its pin in .env first); --all takes sample.env's versions and restarts",
+	Commands = append(Commands, &Command{Name: "update", Usage: "update <service>[=V]... (stacks-blockchain|stacks-blockchain-api|stacks-signer|proxy, or node, api, signer) | update <service> --version V | update --all",
+		Help: "Pull and recreate services, the others keep running (=V or --version sets the pin in .env first; several services restart together); --all takes sample.env's versions and restarts",
 		Plan: updatePlan, Guard: updateGuard})
 }
 
@@ -81,6 +81,65 @@ func lookupUpdatable(name string) (string, updatable, bool) {
 
 var imageTagRe = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,127}$`)
 
+// order is the order targets go in a plan: stacks-core before the signer that follows it.
+var order = []string{"node", "signer", "api", "proxy"}
+
+// target is one service to update, and the version to pin ("" keeps its pin).
+type target struct {
+	name, version string
+	u             updatable
+}
+
+// parseTargets reads `service[=version]...`, or one service with --version.
+func parseTargets(c *Ctx, pos []string, version string) ([]target, error) {
+	var services []string
+	for _, u := range updatables {
+		services = append(services, u.service)
+	}
+	slices.Sort(services)
+	if len(pos) == 0 || (version != "" && (len(pos) > 1 || strings.Contains(pos[0], "="))) {
+		return nil, usagef("usage: sbd update <%s>[=V]... (or one service with --version V)", strings.Join(services, "|"))
+	}
+	var ts []target
+	for _, a := range pos {
+		n, v, _ := strings.Cut(a, "=")
+		if version != "" {
+			v = version
+		}
+		name, u, ok := lookupUpdatable(n)
+		if !ok {
+			if n == "postgres" {
+				return nil, usagef("postgres isn't updated this way: a new major is sbd db upgrade (docs/upgrade.md)")
+			}
+			return nil, usagef("update: unknown service %q (one of %s; or node, api, signer)", n, strings.Join(services, ", "))
+		}
+		if slices.ContainsFunc(ts, func(t target) bool { return t.name == name }) {
+			return nil, usagef("update: %s is named twice", n)
+		}
+		if v = strings.TrimSpace(v); v != "" && !imageTagRe.MatchString(v) {
+			return nil, usagef("update: %q isn't an image tag", v)
+		}
+		ts = append(ts, target{name, v, u})
+	}
+	slices.SortStableFunc(ts, func(a, b target) int { return slices.Index(order, a.name) - slices.Index(order, b.name) })
+	// 4.0.6+ signers rely on endpoints only 4.0.6+ stacks-core has: stacks-core goes first, or together
+	core := pinValue(c, "STACKS_CORE_VERSION")
+	for _, t := range ts {
+		if t.name == "node" && t.version != "" {
+			core = t.version
+		}
+		if t.name == "signer" && t.version != "" && newer(t.version, core) {
+			return nil, usagef("update: signer %s is newer than stacks-core (%s): update stacks-core first, or both (sbd update node=%s signer=%s)",
+				t.version, core, t.version, t.version)
+		}
+	}
+	return ts, nil
+}
+
+// checks validate the rendered config with the image about to run, before anything is replaced: with
+// --no-deps, up wouldn't run them, and a release that rejects the config would leave the service down.
+var checks = map[string]string{"node": "config-check", "signer": "signer-config-check"}
+
 func updatePlan(c *Ctx, args []string) (Plan, error) {
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
 	version := fs.String("version", "", "")
@@ -95,45 +154,36 @@ func updatePlan(c *Ctx, args []string) (Plan, error) {
 		}
 		return updateAllPlan(c)
 	}
-	var services []string
-	for _, u := range updatables {
-		services = append(services, u.service)
-	}
-	slices.Sort(services)
-	if len(pos) != 1 {
-		return nil, usagef("usage: sbd update <%s> [--version V]", strings.Join(services, "|"))
-	}
-	name, u, ok := lookupUpdatable(pos[0])
-	if !ok {
-		if pos[0] == "postgres" {
-			return nil, usagef("postgres isn't updated this way: a new major is sbd db upgrade (docs/upgrade.md)")
-		}
-		return nil, usagef("update: unknown service %q (one of %s; or node, api, signer)", pos[0], strings.Join(services, ", "))
+	ts, err := parseTargets(c, pos, *version)
+	if err != nil {
+		return nil, err
 	}
 	var p Plan
-	if v := strings.TrimSpace(*version); v != "" {
-		if !imageTagRe.MatchString(v) {
-			return nil, usagef("update: %q isn't an image tag", v)
+	var svcs, checked []string
+	for _, t := range ts {
+		if t.version != "" && t.version != pinValue(c, t.u.pin) {
+			p = append(p, setPin(c, t.u.pin, t.version)...)
 		}
-		// 4.0.6+ signers rely on node endpoints only 4.0.6+ nodes have: the node goes first (docs/upgrade.md)
-		if core := pinValue(c, "STACKS_CORE_VERSION"); name == "signer" && newer(v, core) {
-			return nil, usagef("update: signer %s is newer than stacks-core (%s): update stacks-core first (sbd update node --version %s)",
-				v, core, v)
-		}
-		if v != pinValue(c, u.pin) {
-			p = append(p, setPin(c, u.pin, v)...)
+		svcs = append(svcs, t.u.service)
+		if ch, ok := checks[t.name]; ok {
+			checked = append(checked, ch)
 		}
 	}
-	return append(p,
-		Step{Note: u.note},
-		compose("pull", u.service),
-		compose("run", "--rm", "config"),
-		compose("up", "-d", "--no-deps", "--force-recreate", u.service)), nil
+	for _, t := range ts {
+		p = append(p, Step{Note: t.u.note})
+	}
+	p = append(p, compose(append([]string{"pull"}, svcs...)...), compose("run", "--rm", "config"))
+	if len(checked) > 0 {
+		p = append(p, Step{Note: "if a config check fails, nothing is replaced (the previous .env is in .env.save)"})
+		for _, ch := range checked {
+			p = append(p, compose("run", "--rm", "--no-deps", ch))
+		}
+	}
+	return append(p, compose(append([]string{"up", "-d", "--no-deps", "--force-recreate"}, svcs...)...)), nil
 }
 
 // updateAllPlan moves the image pins in .env up to sample.env's (owner, 2026-11-23): after a git pull,
-// sample.env has the versions this repo release was tested with, so this is "update to the latest
-// tested". sbd looks nothing up online. A pin newer than sample.env's is kept, and POSTGRES_VERSION is
+// sample.env has the versions CI checks together, so this is "update to the repo's pins". sbd looks nothing up online. A pin newer than sample.env's is kept, and POSTGRES_VERSION is
 // left out (a new major is sbd db upgrade). Then pull and restart the whole stack, node first.
 func updateAllPlan(c *Ctx) (Plan, error) {
 	sample, err := LoadEnv(filepath.Join(c.Dir, "sample.env"))
@@ -171,20 +221,24 @@ func updateAllPlan(c *Ctx) (Plan, error) {
 // updateGuard: on a stopped stack, `up --no-deps` would start that one service alone.
 func updateGuard(c *Ctx, args []string) error {
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
-	fs.String("version", "", "")
+	version := fs.String("version", "", "")
 	all := fs.Bool("all", false, "")
 	pos, err := parseFlags(fs, args)
-	if err != nil || len(pos) != 1 || *all {
-		return err // the plan already refused bad arguments
+	if err != nil || *all {
+		return err
 	}
-	_, u, _ := lookupUpdatable(pos[0])
-	svc := u.service
+	ts, err := parseTargets(c, pos, *version)
+	if err != nil {
+		return nil // the plan reports it
+	}
 	up, err := running(c.Docker)
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(up, func(ct Container) bool { return ct.Service == svc }) {
-		return fmt.Errorf("%s isn't running: set the version (sbd env set) and use sbd start, which starts everything", svc)
+	for _, t := range ts {
+		if svc := t.u.service; !slices.ContainsFunc(up, func(ct Container) bool { return ct.Service == svc }) {
+			return fmt.Errorf("%s isn't running: set the version (sbd env set) and use sbd start, which starts everything", svc)
+		}
 	}
 	return nil
 }

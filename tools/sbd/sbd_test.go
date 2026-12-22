@@ -30,11 +30,15 @@ type fakeDocker struct {
 	inspect string // docker inspect output (any containers)
 	legacy  string // docker ps -q output for the old layout's project
 	exit    int
+	failOn  string // a Run whose command contains this exits 1
 	ran     []string
 }
 
 func (f *fakeDocker) Run(args []string, _ io.Writer) (int, error) {
 	f.ran = append(f.ran, strings.Join(args, " "))
+	if f.failOn != "" && strings.Contains(strings.Join(args, " "), f.failOn) {
+		return 1, nil
+	}
 	return f.exit, nil
 }
 

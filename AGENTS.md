@@ -40,7 +40,8 @@ services (signer, proxy, monitoring), plus `sbd`, an optional helper CLI.
 ## Versions
 
 - There are no release tags: a version is a commit on the default branch. Users update with `git pull`.
-- The image versions in `sample.env` are tested together. Bump them as a set: check with
+- The image versions in `sample.env` are checked together by CI (configs rendered and validated, every
+  profile booted). Bump them as a set: check with
   `tools/check-versions.sh`, sync the templates for the new stacks-core tag, run the checks below.
 - Read the release notes first. Some stacks-core releases are hard forks that must be installed before
   a given block.

@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -58,7 +59,8 @@ func TestUpdateNeedsTheServiceRunning(t *testing.T) {
 		t.Errorf("exit %d %q, ran %v", code, errOut, d.ran)
 	}
 	d = &fakeDocker{ps: signerRunningPS}
-	if code, _, errOut := sbd(t, dir, d, "update", "signer"); code != 0 || len(d.ran) != 3 || d.ran[2] != "compose up -d --no-deps --force-recreate stacks-signer" {
+	if code, _, errOut := sbd(t, dir, d, "update", "signer"); code != 0 || len(d.ran) != 4 || d.ran[2] != "compose run --rm --no-deps signer-config-check" ||
+		d.ran[3] != "compose up -d --no-deps --force-recreate stacks-signer" {
 		t.Errorf("exit %d %q, ran %v", code, errOut, d.ran)
 	}
 }
@@ -124,5 +126,49 @@ func TestUpdateRenamesTheOldCorePin(t *testing.T) {
 	dir = project(t, old)
 	if _, out, _ := sbd(t, dir, &fakeDocker{}, "plan", "update", "node", "--version", "4.0.7"); strings.Contains(out, "edit .env") {
 		t.Errorf("same version:\n%s", out)
+	}
+}
+
+// Several services in one plan restart together, stacks-core first, after their config checks
+// (owner, 2026-12-22: an update of everything means one stacks-core restart)
+func TestUpdateSeveral(t *testing.T) {
+	dir := project(t, sampleEnv+"STACKS_CORE_VERSION=4.1.0\nSTACKS_SIGNER_VERSION=4.1.0\nSTACKS_BLOCKCHAIN_API_VERSION=9.10.2\n")
+	code, out, errOut := sbd(t, dir, &fakeDocker{}, "plan", "update", "api=9.11.0", "signer=4.1.1", "node=4.1.1")
+	want := "edit .env: STACKS_CORE_VERSION=4.1.1\nedit .env: STACKS_SIGNER_VERSION=4.1.1\nedit .env: STACKS_BLOCKCHAIN_API_VERSION=9.11.0\n" +
+		"# stacks-core stops (up to STACKS_SHUTDOWN_TIMEOUT) and restarts; the API and signer wait for it\n" +
+		"# the signer misses signatures while it restarts\n" +
+		"# stacks-core holds its tip while the API restarts (a database migration can take minutes), then catches up\n" +
+		"docker compose pull stacks-blockchain stacks-signer stacks-blockchain-api\ndocker compose run --rm config\n" +
+		"# if a config check fails, nothing is replaced (the previous .env is in .env.save)\n" +
+		"docker compose run --rm --no-deps config-check\ndocker compose run --rm --no-deps signer-config-check\n" +
+		"docker compose up -d --no-deps --force-recreate stacks-blockchain stacks-signer stacks-blockchain-api\n"
+	if code != 0 || out != want {
+		t.Fatalf("exit %d %s\ngot:\n%s\nwant:\n%s", code, errOut, out, want)
+	}
+	// The signer may follow stacks-core in the same plan, not pass it
+	for _, args := range [][]string{{"signer=4.1.1"}, {"node=4.1.1", "signer=4.1.2"}} {
+		if code, _, errOut := sbd(t, dir, &fakeDocker{}, append([]string{"plan", "update"}, args...)...); code != 2 || !strings.Contains(errOut, "newer than stacks-core") {
+			t.Errorf("%v: exit %d %q", args, code, errOut)
+		}
+	}
+	for _, args := range [][]string{{"node", "node=4.1.1"}, {"node=4.1.1", "api", "--version", "1"}, {"node=x y"}} {
+		if code, _, _ := sbd(t, dir, &fakeDocker{}, append([]string{"plan", "update"}, args...)...); code != 2 {
+			t.Errorf("%v: exit %d, want a usage error", args, code)
+		}
+	}
+	// Each must be running
+	d := &fakeDocker{ps: runningPS}
+	if code, _, errOut := sbd(t, dir, d, "update", "node=4.1.1", "signer=4.1.1"); code != 1 || !strings.Contains(errOut, "stacks-signer isn't running") || len(d.ran) != 0 {
+		t.Errorf("exit %d %q, ran %v", code, errOut, d.ran)
+	}
+}
+
+// A release that rejects the config stops the update before anything is replaced
+func TestUpdateStopsOnAFailedConfigCheck(t *testing.T) {
+	dir := project(t, sampleEnv+"STACKS_CORE_VERSION=4.1.0\n")
+	d := &fakeDocker{ps: runningPS, failOn: "config-check"}
+	code, _, _ := sbd(t, dir, d, "update", "node=4.1.1")
+	if code == 0 || slices.ContainsFunc(d.ran, func(r string) bool { return strings.Contains(r, "up -d") }) {
+		t.Errorf("exit %d, ran %v", code, d.ran)
 	}
 }

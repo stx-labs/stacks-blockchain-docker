@@ -4,7 +4,7 @@ All settings are read from `.env`, which starts as a copy of [`sample.env`](../s
 
 *Note*:
 
-To move the stacks-core, signer and API images to the versions in `sample.env` (tested together), `git pull`, then `sbd update --all`
+To move the stacks-core, signer and API images to the versions in `sample.env` (checked together by CI), `git pull`, then `sbd update --all`
 ([Upgrading](./upgrade.md)).
 
 `sbd init` asks for `PG_USER`, and generates `AUTH_TOKEN`, `PG_PASSWORD` (and with monitoring, `GRAFANA_ADMIN_PASSWORD`).

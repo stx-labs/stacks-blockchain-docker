@@ -6,7 +6,7 @@ The image versions are set in `.env`: `STACKS_CORE_VERSION`, `STACKS_SIGNER_VERS
 
 ## New versions
 
-The easiest way is to take the versions in `sample.env`, which this repo was tested with:
+The easiest way is to take the versions pinned in `sample.env`, which CI checks together:
 
 ```bash
 git pull
@@ -15,7 +15,7 @@ sbd update --all          # sets the versions, pulls and restarts
 ```
 
 It keeps any version you've set newer, and doesn't touch `POSTGRES_VERSION`. It doesn't apply a version
-you set yourself in `.env`: for that, use `sbd update <service>` ([One service](#one-service)), or
+you set yourself in `.env`: for that, use `sbd update <service>` ([One service, or several](#one-service-or-several)), or
 `sbd pull && sbd restart` for everything.
 
 Without `sbd`, set the versions in `.env`, then:
@@ -34,7 +34,7 @@ Read the release notes before upgrading. Some stacks-core releases are **hard fo
 installed before a given block, or stacks-core forks away from the network (stacks-core 4.1.0, for
 example). To see when a new release is out, run `sbd ui` with `SBD_UI_CHECK_RELEASES=1`.
 
-## One service
+## One service, or several
 
 To update just the API or the signer, and leave the rest running:
 
@@ -48,7 +48,15 @@ docker compose up -d --no-deps --force-recreate stacks-blockchain-api
 
 While the API restarts, stacks-core waits, then catches up. `sbd update` works on a running service:
 `stacks-blockchain`, `stacks-blockchain-api`, `stacks-signer` or `proxy` (or `node`, `api`, `signer`).
-It won't update the signer past stacks-core's version: update stacks-core first.
+It won't update the signer past stacks-core's version: update stacks-core first, or both together.
+
+Several services in one go restart together, so stacks-core restarts once:
+`sbd update node=4.1.1 signer=4.1.1 api=9.11.0`. Before replacing anything, `sbd update` checks the
+config with the new stacks-core and signer; if a check fails, the old versions keep running.
+
+In `sbd ui`, `u` does the same: it offers the newest of the version this repo pins and, with
+`SBD_UI_CHECK_RELEASES=1`, the latest release, and `a` updates them all at once. It asks first and links
+the release notes: read them, some releases are hard forks.
 
 ## A new postgres major
 
