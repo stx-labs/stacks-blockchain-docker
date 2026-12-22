@@ -128,6 +128,7 @@ type Container struct {
 	State   string `json:"State"`
 	Health  string `json:"Health"`
 	Status  string `json:"Status"`
+	Image   string `json:"Image"`
 }
 
 // ParsePS reads `docker compose ps --format json`: one object per line (Compose ≥ 2.21) or a JSON

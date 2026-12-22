@@ -17,7 +17,7 @@ import (
 // is `sbd db upgrade`.
 
 func init() {
-	Commands = append(Commands, &Command{Name: "update", Usage: "update <service>[=V]... (stacks-blockchain|stacks-blockchain-api|stacks-signer|proxy, or node, api, signer) | update <service> --version V | update --all",
+	Commands = append(Commands, &Command{Name: "update", Usage: "update <service>[=V]... (stacks-blockchain|stacks-blockchain-api|stacks-signer|proxy, or node, api, signer) | update <service> --version V | update --all; --allow-downgrade to go back a version",
 		Help: "Pull and recreate services, the others keep running (=V or --version sets the pin in .env first; several services restart together); --all takes sample.env's versions and restarts",
 		Plan: updatePlan, Guard: updateGuard})
 }
@@ -155,10 +155,37 @@ func signerFollows(c *Ctx, ts []target, t target) string {
 // --no-deps, up wouldn't run them, and a release that rejects the config would leave the service down.
 var checks = map[string]string{"node": "config-check", "signer": "signer-config-check"}
 
+// downgrades are the targets older than what runs (or, for a stopped service, its pin). A newer release
+// often migrates its data on first start, and an older one may then fail on it (owner, 2026-12-22:
+// stacks-core 4.1.0 after 4.1.1 looped on "Unable to sync with burnchain: Parse error").
+func downgrades(c *Ctx, ts []target) []string {
+	up, _ := running(c.Docker)
+	var out []string
+	for _, t := range ts {
+		if t.version == "" {
+			continue
+		}
+		have := pinValue(c, t.u.pin)
+		if i := slices.IndexFunc(up, func(ct Container) bool { return ct.Service == t.u.service }); i >= 0 {
+			if v := imageVersion(up[i].Image); v != "" {
+				have = v
+			}
+		}
+		if newer(have, t.version) {
+			out = append(out, fmt.Sprintf("%s %s is older than %s", componentName[t.name], t.version, have))
+		}
+	}
+	return out
+}
+
+const downgradeRisk = "newer versions often migrate their data on first start, and an older one may then fail to start " +
+	"(stacks-core 4.1.0 after 4.1.1 loops on \"Parse error\"). Check the release notes"
+
 func updatePlan(c *Ctx, args []string) (Plan, error) {
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
 	version := fs.String("version", "", "")
 	all := fs.Bool("all", false, "")
+	allowDowngrade := fs.Bool("allow-downgrade", false, "")
 	pos, err := parseFlags(fs, args)
 	if err != nil {
 		return nil, err
@@ -174,6 +201,12 @@ func updatePlan(c *Ctx, args []string) (Plan, error) {
 		return nil, err
 	}
 	var p Plan
+	if d := downgrades(c, ts); len(d) > 0 {
+		if !*allowDowngrade {
+			return nil, usagef("update: %s: %s; to go ahead anyway, add --allow-downgrade", strings.Join(d, ", "), downgradeRisk)
+		}
+		p = append(p, Step{Note: "downgrade: " + strings.Join(d, ", ") + ": " + downgradeRisk})
+	}
 	var svcs, checked []string
 	for _, t := range ts {
 		if t.version != "" && t.version != pinValue(c, t.u.pin) {
@@ -242,6 +275,7 @@ func updateGuard(c *Ctx, args []string) error {
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
 	version := fs.String("version", "", "")
 	all := fs.Bool("all", false, "")
+	fs.Bool("allow-downgrade", false, "")
 	pos, err := parseFlags(fs, args)
 	if err != nil || *all {
 		return err

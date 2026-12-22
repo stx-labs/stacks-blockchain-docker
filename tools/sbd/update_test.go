@@ -13,7 +13,7 @@ const signerRunningPS = `{"Service":"stacks-blockchain","Name":"stacks-blockchai
 {"Service":"stacks-signer","Name":"stacks-signer","State":"running"}`
 
 func TestUpdatePlan(t *testing.T) {
-	dir := project(t, sampleEnv+"STACKS_CORE_VERSION=4.0.7\nSTACKS_SIGNER_VERSION=4.0.7\nSTACKS_BLOCKCHAIN_API_VERSION=9.10.0\n")
+	dir := project(t, sampleEnv+"STACKS_CORE_VERSION=4.0.7\nSTACKS_SIGNER_VERSION=4.0.5\nSTACKS_BLOCKCHAIN_API_VERSION=9.10.0\n")
 	code, out, errOut := sbd(t, dir, &fakeDocker{}, "plan", "update", "api")
 	want := "# stacks-core holds its tip while the API restarts (a database migration can take minutes), then catches up\n" +
 		"docker compose pull stacks-blockchain-api\ndocker compose run --rm config\n" +
@@ -190,5 +190,32 @@ func TestUpdateMovesAStoppedSignersPin(t *testing.T) {
 	}
 	if _, out, _ := sbd(t, dir, &fakeDocker{ps: runningPS}, "plan", "update", "api"); strings.Contains(out, "STACKS_SIGNER_VERSION") {
 		t.Errorf("no stacks-core version:\n%s", out)
+	}
+}
+
+// Going back a version is refused unless asked for: the newer one may have migrated the data
+// (owner, 2026-12-22: 4.1.0 after 4.1.1 looped on "Parse error")
+func TestUpdateRefusesADowngrade(t *testing.T) {
+	dir := project(t, sampleEnv+"STACKS_CORE_VERSION=4.1.1\nSTACKS_BLOCKCHAIN_API_VERSION=9.10.2\n")
+	ps := `{"Service":"stacks-blockchain","Name":"stacks-blockchain","State":"running","Image":"ghcr.io/stacks-network/stacks-core:4.1.1"}
+{"Service":"stacks-blockchain-api","Name":"stacks-blockchain-api","State":"running","Image":"hirosystems/stacks-blockchain-api:9.10.2"}`
+	d := &fakeDocker{ps: ps}
+	code, _, errOut := sbd(t, dir, d, "update", "node=4.1.0")
+	if code != 2 || !strings.Contains(errOut, "stacks-core 4.1.0 is older than 4.1.1") || !strings.Contains(errOut, "--allow-downgrade") ||
+		slices.ContainsFunc(d.ran, func(r string) bool { return strings.Contains(r, "up -d") }) {
+		t.Errorf("exit %d %q, ran %v", code, errOut, d.ran)
+	}
+	// The running version counts, not the pin: .env says 4.1.1 but 4.2.0 runs
+	d = &fakeDocker{ps: strings.Replace(ps, "stacks-core:4.1.1", "stacks-core:4.2.0", 1)}
+	if code, _, errOut := sbd(t, dir, d, "plan", "update", "node=4.1.1"); code != 2 || !strings.Contains(errOut, "older than 4.2.0") {
+		t.Errorf("running newer than the pin: exit %d %q", code, errOut)
+	}
+	_, out, _ := sbd(t, dir, &fakeDocker{ps: ps}, "plan", "update", "node=4.1.0", "--allow-downgrade")
+	if !strings.HasPrefix(out, "# downgrade: stacks-core 4.1.0 is older than 4.1.1:") || !strings.Contains(out, "STACKS_CORE_VERSION=4.1.0") {
+		t.Errorf("allowed:\n%s", out)
+	}
+	// Same or newer: no warning
+	if _, out, _ := sbd(t, dir, &fakeDocker{ps: ps}, "plan", "update", "node=4.1.2", "api"); strings.Contains(out, "downgrade") {
+		t.Errorf("upgrade:\n%s", out)
 	}
 }
