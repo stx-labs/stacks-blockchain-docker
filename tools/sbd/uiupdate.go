@@ -61,6 +61,7 @@ func (m *uiModel) updateOffers() []updateOffer {
 		}
 	}
 	var groups [][]upgrade
+	pinFollows := false // the signer isn't running: sbd update moves its pin with stacks-core's
 	if core, ok := running["stacks-blockchain"]; ok {
 		cu, coreUp := m.target(core)
 		coreAfter := imageVersion(core.Image)
@@ -76,6 +77,8 @@ func (m *uiModel) updateOffers() []updateOffer {
 			if have := imageVersion(sg.Image); have != "" && newer(coreAfter, have) {
 				g = append(g, upgrade{short: "signer", have: have, to: coreAfter, from: "stacks-core's version"})
 			}
+		} else {
+			pinFollows = coreUp && pinValue(m.c, "STACKS_SIGNER_VERSION") != cu.to
 		}
 		if len(g) > 0 {
 			groups = append(groups, g)
@@ -88,10 +91,10 @@ func (m *uiModel) updateOffers() []updateOffer {
 	}
 	var offers []updateOffer
 	for _, g := range groups {
-		offers = append(offers, offerFor(g))
+		offers = append(offers, offerFor(g, pinFollows))
 	}
 	if len(offers) > 1 {
-		offers = append([]updateOffer{offerFor(slices.Concat(groups...))}, offers...)
+		offers = append([]updateOffer{offerFor(slices.Concat(groups...), pinFollows)}, offers...)
 		offers[0].label = "all: " + offers[0].label
 	}
 	return offers
@@ -99,7 +102,7 @@ func (m *uiModel) updateOffers() []updateOffer {
 
 var componentName = map[string]string{"node": "stacks-core", "signer": "the signer", "api": "the API"}
 
-func offerFor(g []upgrade) updateOffer {
+func offerFor(g []upgrade, signerPinFollows bool) updateOffer {
 	var o updateOffer
 	var labels, lines []string
 	restartsCore, restartsAPI := false, false
@@ -113,6 +116,9 @@ func offerFor(g []upgrade) updateOffer {
 	o.label = strings.Join(labels, ", ")
 	if restartsCore {
 		lines = append(lines, "stacks-core stops (up to STACKS_SHUTDOWN_TIMEOUT) and restarts; the API and signer wait for it.")
+		if signerPinFollows {
+			lines = append(lines, "The signer's pin follows stacks-core's version (it isn't running: nothing restarts).")
+		}
 	}
 	if restartsAPI {
 		lines = append(lines, "The API restarts; a database migration on its first start can take a while and can't be undone.")

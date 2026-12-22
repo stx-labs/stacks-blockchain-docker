@@ -136,6 +136,21 @@ func parseTargets(c *Ctx, pos []string, version string) ([]target, error) {
 	return ts, nil
 }
 
+// signerFollows is the version to pin the signer at when t moves stacks-core and the signer isn't part
+// of the update because it isn't running (owner, 2026-12-22): a signer turned on later then starts on
+// stacks-core's version. A running signer is left to the user (u updates it with stacks-core).
+func signerFollows(c *Ctx, ts []target, t target) string {
+	if t.name != "node" || t.version == "" || t.version == pinValue(c, "STACKS_SIGNER_VERSION") ||
+		slices.ContainsFunc(ts, func(x target) bool { return x.name == "signer" }) {
+		return ""
+	}
+	up, err := running(c.Docker)
+	if err != nil || slices.ContainsFunc(up, func(ct Container) bool { return ct.Service == "stacks-signer" }) {
+		return ""
+	}
+	return t.version
+}
+
 // checks validate the rendered config with the image about to run, before anything is replaced: with
 // --no-deps, up wouldn't run them, and a release that rejects the config would leave the service down.
 var checks = map[string]string{"node": "config-check", "signer": "signer-config-check"}
@@ -163,6 +178,10 @@ func updatePlan(c *Ctx, args []string) (Plan, error) {
 	for _, t := range ts {
 		if t.version != "" && t.version != pinValue(c, t.u.pin) {
 			p = append(p, setPin(c, t.u.pin, t.version)...)
+		}
+		if v := signerFollows(c, ts, t); v != "" {
+			p = append(p, Step{Note: "the signer's pin follows stacks-core (it isn't running: nothing restarts)"},
+				Step{SetKey: "STACKS_SIGNER_VERSION", SetValue: v})
 		}
 		svcs = append(svcs, t.u.service)
 		if ch, ok := checks[t.name]; ok {

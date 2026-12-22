@@ -119,7 +119,9 @@ func TestUpdateRenamesTheOldCorePin(t *testing.T) {
 		t.Fatalf("exit %d %s", code, errOut)
 	}
 	b, _ := os.ReadFile(filepath.Join(dir, ".env"))
-	if want := strings.Replace(old, "STACKS_BLOCKCHAIN_VERSION=4.0.7", "STACKS_CORE_VERSION=4.1.0", 1); string(b) != want {
+	// The signer isn't running, so its pin follows too
+	want := strings.Replace(strings.Replace(old, "STACKS_BLOCKCHAIN_VERSION=4.0.7", "STACKS_CORE_VERSION=4.1.0", 1), "STACKS_SIGNER_VERSION=4.0.7", "STACKS_SIGNER_VERSION=4.1.0", 1)
+	if string(b) != want {
 		t.Errorf(".env:\n%s\nwant:\n%s", b, want)
 	}
 	// The same version under the old name is no edit
@@ -170,5 +172,23 @@ func TestUpdateStopsOnAFailedConfigCheck(t *testing.T) {
 	code, _, _ := sbd(t, dir, d, "update", "node=4.1.1")
 	if code == 0 || slices.ContainsFunc(d.ran, func(r string) bool { return strings.Contains(r, "up -d") }) {
 		t.Errorf("exit %d, ran %v", code, d.ran)
+	}
+}
+
+// A signer that isn't running gets its pin moved with stacks-core's, so it starts in step later (owner,
+// 2026-12-22); a running one is left alone unless named
+func TestUpdateMovesAStoppedSignersPin(t *testing.T) {
+	env := sampleEnv + "STACKS_CORE_VERSION=4.1.0\nSTACKS_SIGNER_VERSION=4.1.0\n"
+	dir := project(t, env)
+	_, out, _ := sbd(t, dir, &fakeDocker{ps: runningPS}, "plan", "update", "node=4.1.1")
+	if !strings.Contains(out, "edit .env: STACKS_CORE_VERSION=4.1.1\n# the signer's pin follows stacks-core (it isn't running: nothing restarts)\nedit .env: STACKS_SIGNER_VERSION=4.1.1\n") ||
+		strings.Contains(out, "stacks-signer\n") || strings.Contains(out, "signer-config-check") {
+		t.Errorf("signer stopped:\n%s", out)
+	}
+	if _, out, _ := sbd(t, dir, &fakeDocker{ps: signerRunningPS}, "plan", "update", "node=4.1.1"); strings.Contains(out, "STACKS_SIGNER_VERSION") {
+		t.Errorf("signer running, not named:\n%s", out)
+	}
+	if _, out, _ := sbd(t, dir, &fakeDocker{ps: runningPS}, "plan", "update", "api"); strings.Contains(out, "STACKS_SIGNER_VERSION") {
+		t.Errorf("no stacks-core version:\n%s", out)
 	}
 }

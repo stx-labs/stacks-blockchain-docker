@@ -107,3 +107,19 @@ func TestUpdateKeys(t *testing.T) {
 		}
 	}
 }
+
+// The signer not running: u's prompt says its pin follows stacks-core's
+func TestUpdateOfferSignerPinFollows(t *testing.T) {
+	m := updateFixture(t, pins410)
+	for i := range m.svcs {
+		if m.svcs[i].Service == "stacks-signer" {
+			m.svcs[i].State = "exited"
+		}
+	}
+	m.c.Env = mustParse(t, "NETWORK=mainnet\nSTACKS_CORE_VERSION=4.1.0\nSTACKS_SIGNER_VERSION=4.1.0\n")
+	m.latest = releasesMsg{"core": "4.1.1"}
+	o := m.updateOffers()
+	if len(o) != 1 || !slices.Equal(o[0].args, []string{"node=4.1.1"}) || !strings.Contains(o[0].prompt, "The signer's pin follows stacks-core's version") {
+		t.Errorf("%+v", o)
+	}
+}

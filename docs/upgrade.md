@@ -48,7 +48,9 @@ docker compose up -d --no-deps --force-recreate stacks-blockchain-api
 
 While the API restarts, stacks-core waits, then catches up. `sbd update` works on a running service:
 `stacks-blockchain`, `stacks-blockchain-api`, `stacks-signer` or `proxy` (or `node`, `api`, `signer`).
-It won't update the signer past stacks-core's version: update stacks-core first, or both together.
+It won't update the signer past stacks-core's version: update stacks-core first, or both together. When
+the signer isn't running, updating stacks-core sets the signer's version to match, so it starts in step
+when you turn it on.
 
 Several services in one go restart together, so stacks-core restarts once:
 `sbd update node=4.1.1 signer=4.1.1 api=9.11.0`. Before replacing anything, `sbd update` checks the
