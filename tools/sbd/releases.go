@@ -32,6 +32,9 @@ var releaseSources = map[string]releaseSource{
 // releaseOf is the component whose releases a service follows; the signer is released with stacks-core.
 var releaseOf = map[string]string{"stacks-blockchain": "core", "stacks-signer": "core", "stacks-blockchain-api": "api"}
 
+// releaseName is what a service's releases are called in the dashboard's text.
+var releaseName = map[string]string{"stacks-blockchain": "stacks-core", "stacks-signer": "stacks-signer", "stacks-blockchain-api": "the API"}
+
 // shortName is the name sbd update also takes, short enough for a PROBLEMS line.
 var shortName = map[string]string{"stacks-blockchain": "node", "stacks-signer": "signer", "stacks-blockchain-api": "api"}
 

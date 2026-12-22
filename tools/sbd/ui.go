@@ -1008,8 +1008,7 @@ func (m *uiModel) problems() []problem {
 		}
 		running[s.Service] = running[s.Service] || s.State == "running"
 		if v := m.newerRelease(s); v != "" {
-			short := shortName[s.Service]
-			add(lvWarn, "%s %s is out (running %s): u updates it", short, v, imageVersion(s.Image))
+			add(lvWarn, "%s %s is out (running %s): press \"u\" to update", releaseName[s.Service], v, imageVersion(s.Image))
 		}
 	}
 	ci := m.chain

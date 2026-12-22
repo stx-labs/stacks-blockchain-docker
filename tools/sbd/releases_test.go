@@ -101,7 +101,7 @@ func TestVersionColumn(t *testing.T) {
 	m.latest = releasesMsg{"core": "4.1.0", "api": "9.10.2"}
 	out = ansi.Strip(m.render())
 	if !strings.Contains(out, "stacks-blockchain-api  9.10.0↑") ||
-		!strings.Contains(out, "api 9.10.2 is out (running 9.10.0): u updates it") ||
+		!strings.Contains(out, "the API 9.10.2 is out (running 9.10.0): press \"u\" to update") ||
 		strings.Contains(out, "4.1.0↑") {
 		t.Errorf("checked: the API behind, the node current:\n%s", out)
 	}
