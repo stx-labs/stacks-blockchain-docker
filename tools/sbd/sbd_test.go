@@ -488,7 +488,7 @@ func TestMigrateAddsNewSettings(t *testing.T) {
 func TestMigrateStopsTheOldStack(t *testing.T) {
 	dir := project(t, "NETWORK=testnet\nSTACKS_SHUTDOWN_TIMEOUT=900\n")
 	_, out, _ := sbd(t, dir, &fakeDocker{legacy: "abc123\ndef456\n"}, "plan", "migrate")
-	want := "# the old layout's stack (project compose-files) is running: stopping it, the node first\n" +
+	want := "# the old layout's stack (project compose-files) is running: stopping it, stacks-core first\n" +
 		"docker stop -t 900 stacks-blockchain\ndocker compose -p compose-files down\n"
 	if !strings.HasPrefix(out, want) {
 		t.Errorf("plan:\n%s", out)

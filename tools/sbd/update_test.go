@@ -14,7 +14,7 @@ const signerRunningPS = `{"Service":"stacks-blockchain","Name":"stacks-blockchai
 func TestUpdatePlan(t *testing.T) {
 	dir := project(t, sampleEnv+"STACKS_BLOCKCHAIN_VERSION=4.0.7\nSTACKS_SIGNER_VERSION=4.0.7\nSTACKS_BLOCKCHAIN_API_VERSION=9.10.0\n")
 	code, out, errOut := sbd(t, dir, &fakeDocker{}, "plan", "update", "api")
-	want := "# the node holds its tip while the API restarts (a database migration can take minutes), then catches up\n" +
+	want := "# stacks-core holds its tip while the API restarts (a database migration can take minutes), then catches up\n" +
 		"docker compose pull stacks-blockchain-api\ndocker compose run --rm config\n" +
 		"docker compose up -d --no-deps --force-recreate stacks-blockchain-api\n"
 	if code != 0 || out != want {
@@ -40,8 +40,8 @@ func TestUpdatePlan(t *testing.T) {
 		{[]string{"update", "postgres"}, "sbd db upgrade"},
 		{[]string{"update", "grafana"}, "unknown service"},
 		{[]string{"update", "api", "--version", "9.10;rm"}, "isn't an image tag"},
-		{[]string{"update", "signer", "--version", "4.0.8"}, "update the node first"},
-		{[]string{"update", "stacks-signer", "--version", "4.0.8"}, "update the node first"},
+		{[]string{"update", "signer", "--version", "4.0.8"}, "update stacks-core first"},
+		{[]string{"update", "stacks-signer", "--version", "4.0.8"}, "update stacks-core first"},
 	} {
 		code, _, errOut := sbd(t, dir, &fakeDocker{}, append([]string{"plan"}, tc.args...)...)
 		if code != 2 || !strings.Contains(errOut, tc.msg) {
@@ -84,7 +84,7 @@ func TestUpdateAll(t *testing.T) {
 	want := "# STACKS_BLOCKCHAIN_VERSION 4.0.1 -> 4.0.7\nedit .env: STACKS_BLOCKCHAIN_VERSION=4.0.7\n" +
 		"# STACKS_SIGNER_VERSION 4.0.1 -> 4.0.7\nedit .env: STACKS_SIGNER_VERSION=4.0.7\n" +
 		"# keeping STACKS_BLOCKCHAIN_API_VERSION=9.11.0, newer than sample.env's 9.10.0\n" +
-		"# the node stops (up to STACKS_SHUTDOWN_TIMEOUT); the node and the API migrate their data on start\n" +
+		"# stacks-core stops (up to STACKS_SHUTDOWN_TIMEOUT); on start, it and the API migrate their data\n" +
 		"docker compose pull --ignore-buildable\n"
 	if code != 0 || !strings.HasPrefix(out, want) || !strings.HasSuffix(out, "docker compose up -d\n") || strings.Contains(out, "POSTGRES") {
 		t.Fatalf("exit %d %s\n%s", code, errOut, out)

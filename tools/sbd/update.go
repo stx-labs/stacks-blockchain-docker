@@ -28,9 +28,9 @@ type updatable struct {
 
 var updatables = map[string]updatable{
 	"node": {"stacks-blockchain", "STACKS_BLOCKCHAIN_VERSION",
-		"the node stops (up to STACKS_SHUTDOWN_TIMEOUT) and restarts; the API and signer wait for it"},
+		"stacks-core stops (up to STACKS_SHUTDOWN_TIMEOUT) and restarts; the API and signer wait for it"},
 	"api": {"stacks-blockchain-api", "STACKS_BLOCKCHAIN_API_VERSION",
-		"the node holds its tip while the API restarts (a database migration can take minutes), then catches up"},
+		"stacks-core holds its tip while the API restarts (a database migration can take minutes), then catches up"},
 	"signer": {"stacks-signer", "STACKS_SIGNER_VERSION",
 		"the signer misses signatures while it restarts"},
 	"proxy": {"proxy", "CADDY_VERSION",
@@ -88,7 +88,7 @@ func updatePlan(c *Ctx, args []string) (Plan, error) {
 		}
 		// 4.0.6+ signers rely on node endpoints only 4.0.6+ nodes have: the node goes first (docs/upgrade.md)
 		if name == "signer" && newer(v, c.Value("STACKS_BLOCKCHAIN_VERSION")) {
-			return nil, usagef("update: signer %s is newer than the node (%s): update the node first (sbd update node --version %s)",
+			return nil, usagef("update: signer %s is newer than stacks-core (%s): update stacks-core first (sbd update node --version %s)",
 				v, c.Value("STACKS_BLOCKCHAIN_VERSION"), v)
 		}
 		if v != c.Value(u.pin) {
@@ -133,7 +133,7 @@ func updateAllPlan(c *Ctx) (Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	p = append(p, Step{Note: "the node stops (up to STACKS_SHUTDOWN_TIMEOUT); the node and the API migrate their data on start"},
+	p = append(p, Step{Note: "stacks-core stops (up to STACKS_SHUTDOWN_TIMEOUT); on start, it and the API migrate their data"},
 		compose("pull", "--ignore-buildable"), stopStep)
 	return append(p, start...), nil
 }

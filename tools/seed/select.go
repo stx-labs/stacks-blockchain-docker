@@ -107,7 +107,7 @@ func Select(network string, chainListing, dumpListing string, pins Pins) (Select
 	}
 	if c.Core != pins.Core || c.API != pins.API {
 		sel.Warnings = append(sel.Warnings, fmt.Sprintf(
-			"the snapshot is older than the pinned versions (core %s, API %s); the node and API migrate the data on first start",
+			"the snapshot is older than the pinned versions (core %s, API %s); stacks-core and the API migrate the data on first start",
 			pins.Core, pins.API))
 	}
 	return sel, nil

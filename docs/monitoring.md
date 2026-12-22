@@ -13,7 +13,7 @@ COMPOSE_PROFILES=node,api,monitoring
 ```
 
 Then `docker compose up -d`, or `sbd start --with monitoring`, which also sets a password if there's none.
-Either works on a running stack: the node and the API keep running.
+Either works on a running stack: stacks-core and the API keep running.
 
 | | Address | |
 |---|---|---|
@@ -28,19 +28,19 @@ Both are only reachable from this host. From another machine, use an SSH tunnel:
 
 Grafana has three dashboards in the **Stacks** folder:
 
-- **Stacks node:** heights, how far the API and signer are behind, peers, block rate, alerts.
+- **stacks-core:** heights, how far the API and signer are behind, peers, block rate, alerts.
 - **Stacks containers:** CPU, memory, disk and network per container.
 - **Stacks host:** disk space, memory and load.
 
-They're read-only: save a copy to change one. The node panels stay empty for the first few minutes, while
-the node downloads Bitcoin headers.
+They're read-only: save a copy to change one. The stacks-core panels stay empty for the first few minutes,
+while it downloads Bitcoin headers.
 
-Prometheus collects from the node, the API, the signer (if running), postgres, the containers and the
+Prometheus collects from stacks-core, the API, the signer (if running), postgres, the containers and the
 host, and keeps 30 days of data (`PROMETHEUS_RETENTION`).
 
 ## Alerts
 
-Alerts show in Prometheus (Alerts) and on the Stacks node dashboard:
+Alerts show in Prometheus (Alerts) and on the stacks-core dashboard:
 
 | Alert | When |
 |---|---|
@@ -74,7 +74,7 @@ alert is firing.
 | `MONITORING_GRAFANA` | `1` | `0` runs Prometheus without Grafana |
 | `MONITORING_CONTAINER_METRICS` | `1` | `0` turns off per-container metrics (cAdvisor needs privileged mode) |
 | `PROMETHEUS_RETENTION` | `30d` | how long data is kept |
-| `PROMETHEUS_APP_SCRAPE_INTERVAL` | `15s` | how often the node, API and signer are read |
+| `PROMETHEUS_APP_SCRAPE_INTERVAL` | `15s` | how often stacks-core, the API and the signer are read |
 | `GRAFANA_PORT` | `3000` | Grafana's port on this host |
 | `PROMETHEUS_PORT` | `9090` | Prometheus's port on this host |
 | `PROMETHEUS_VERSION` | the version in `sample.env` | Prometheus's image version |

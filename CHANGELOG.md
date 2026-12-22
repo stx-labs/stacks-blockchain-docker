@@ -20,7 +20,7 @@ everything else applies on its own at the next start.
   `STACKS_BLOCKCHAIN_API_DB`, `STACKS_CORE_RPC_HOST`, `STACKS_SIGNER_PORT`, `RUST_BACKTRACE`,
   `BTC_RPC_USER`, `BTC_RPC_PASS`, `BTC_RPC_PORT`, `TBTC_RPC_PORT`. The host ports and `PG_SHMSIZE` stay
   settings.
-- `sbd start --with monitoring` (or `proxy`) adds it to a running stack without stopping the node, and
+- `sbd start --with monitoring` (or `proxy`) adds it to a running stack without stopping stacks-core, and
   generates `GRAFANA_ADMIN_PASSWORD` if it's empty. Adding the signer, removing a service or changing
   network still needs `sbd restart`.
 - Every image has an exact default version, also when `.env` doesn't set one (stacks-core, the signer and

@@ -12,19 +12,19 @@ To move the stacks-core, signer and API images to the versions in `sample.env` (
 How the services reach each other (their names and internal ports) is
 fixed in `compose.yaml` and is not directly configurable.
 
-## Node and signer settings
+## stacks-core and signer settings
 
-`conf/<network>/Config.toml` (the node) and `Signer.toml` (the signer) are **generated** on every start from `.env` and the templates in `conf/<network>/`. **Don't edit them: the next start overwrites them.**
+`conf/<network>/Config.toml` (stacks-core) and `Signer.toml` (the signer) are **generated** on every start from `.env` and the templates in `conf/<network>/`. **Don't edit them: the next start overwrites them.**
 
 To persist custom config settings, set them in the following files, which take precedence over generated settings:
 
-- `conf/<network>/Config.overrides.toml` for the node.
+- `conf/<network>/Config.overrides.toml` for stacks-core.
 - `conf/<network>/Signer.overrides.toml` for the signer.
 
-The node will check config entries, and stops with a message if a setting is rejected.
+stacks-core checks the config, and stops with a message if a setting is rejected.
 
-The node sends each block to the API (and to the signer, if running), and waits until it's taken. So
-if the API is down, the node pauses until it's back (see `API_OBSERVER_TIMEOUT_MS` below).
+stacks-core sends each block to the API (and to the signer, if running), and waits until it's taken. So
+if the API is down, stacks-core pauses until it's back (see `API_OBSERVER_TIMEOUT_MS` below).
 
 Any older hand-edited `Config.toml` is kept as `Config.toml.legacy`; `sbd migrate` moves your settings from it into `Config.overrides.toml` ([Upgrading](./upgrade.md#an-install-from-before-the-compose-layout)).
 
@@ -47,13 +47,13 @@ The templates come from stacks-core's own samples (`conf/upstream/`). Update the
 | `STACKS_P2P_ADDRESS` | The address other nodes can reach yours on (`host:port`). Leave it empty behind NAT ([details](./requirements.md#behind-a-nat)) | empty |
 | `SIGNER_PRIVATE_KEY` | Mainnet signer's key, if you run one | empty |
 | `TESTNET_SIGNER_PRIVATE_KEY` | Testnet signer's key, if you run one | empty |
-| `AUTH_TOKEN` | Shared secret between the node and the signer. `sbd init` generates one | `1234` |
+| `AUTH_TOKEN` | Shared secret between stacks-core and the signer. `sbd init` generates one | `1234` |
 | `API_BIND_ADDR` | Address the API (3999) listens on. `0.0.0.0` opens it to other machines | `127.0.0.1` |
-| `RPC_BIND_ADDR` | Address the node RPC (20443) listens on. `0.0.0.0` opens it to other machines | `127.0.0.1` |
+| `RPC_BIND_ADDR` | Address stacks-core's RPC (20443) listens on. `0.0.0.0` opens it to other machines | `127.0.0.1` |
 | `STACKS_BLOCKCHAIN_API_PORT` | The API's port on this host. Change it if other software uses it | `3999` |
-| `STACKS_CORE_RPC_PORT` | The node's RPC port on this host | `20443` |
-| `STACKS_CORE_P2P_PORT` | The node's P2P port, open to other nodes | `20444` |
-| `NODE_METRICS_PORT` | The node's metrics port on this host | `9153` |
+| `STACKS_CORE_RPC_PORT` | stacks-core's RPC port on this host | `20443` |
+| `STACKS_CORE_P2P_PORT` | stacks-core's P2P port, open to other nodes | `20444` |
+| `NODE_METRICS_PORT` | stacks-core's metrics port on this host | `9153` |
 | `SIGNER_METRICS_PORT` | The signer's metrics port on this host | `9154` |
 | `PROXY_HTTP_PORT` | The proxy's HTTP port | `80` |
 | `PROXY_HTTPS_PORT` | The proxy's HTTPS port. Keep 443: the HTTP redirect and Let's Encrypt both expect it | `443` |
@@ -82,10 +82,10 @@ The templates come from stacks-core's own samples (`conf/upstream/`). Update the
 | `CADDY_VERSION` | The proxy's image version (Caddy) | the version in `sample.env` |
 | `NGINX_VERSION` | The image version for `POSTGRES_LOCAL` (nginx) | the version in `sample.env` |
 | `POSTGRES_VERSION` | The postgres major. Raising it needs a database upgrade ([details](./usage.md#upgrade-postgres-to-a-new-major)) | `17` |
-| `STACKS_LOG_DEBUG` | Verbose node logs | `0` |
-| `STACKS_LOG_JSON` | JSON node logs | `0` |
-| `STACKS_SHUTDOWN_TIMEOUT` | Seconds the node gets to stop cleanly. Keep the default | `1200` |
-| `API_OBSERVER_TIMEOUT_MS` | How long the node waits for the API to take a block. Keep it at 60 s or more | `60000` |
+| `STACKS_LOG_DEBUG` | Verbose stacks-core logs | `0` |
+| `STACKS_LOG_JSON` | JSON stacks-core logs | `0` |
+| `STACKS_SHUTDOWN_TIMEOUT` | Seconds stacks-core gets to stop cleanly. Keep the default | `1200` |
+| `API_OBSERVER_TIMEOUT_MS` | How long stacks-core waits for the API to take a block. Keep it at 60 s or more | `60000` |
 | `STACKS_API_ENABLE_FT_METADATA` | Store fungible token metadata in the API (commented out) | off |
 | `STACKS_API_ENABLE_NFT_METADATA` | Store NFT metadata in the API (commented out) | off |
 | `BNS_IMPORT_DIR` | Import legacy BNS data when syncing from scratch (commented out) | `/bns-data` |

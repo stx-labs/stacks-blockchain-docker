@@ -432,7 +432,7 @@ var Commands = []*Command{
 	{Name: "start", Aliases: []string{"up"}, Usage: "start [--network mainnet|testnet] [--with svc,...] [--without svc,...] [--profiles svc,...]",
 		Help: "Start the services in COMPOSE_PROFILES (the options update NETWORK/COMPOSE_PROFILES in .env first)",
 		Plan: startPlan, Guard: startGuard},
-	{Name: "stop", Aliases: []string{"down"}, Usage: "stop", Help: "Stop everything gracefully (node first, up to STACKS_SHUTDOWN_TIMEOUT)",
+	{Name: "stop", Aliases: []string{"down"}, Usage: "stop", Help: "Stop everything gracefully (stacks-core first, up to STACKS_SHUTDOWN_TIMEOUT)",
 		Plan: noArgs("stop", Plan{stopStep})},
 	{Name: "restart", Usage: "restart [start options]", Help: "Stop, then start (accepts the start options)",
 		Plan: func(c *Ctx, args []string) (Plan, error) {

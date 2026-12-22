@@ -32,7 +32,7 @@ const suggestedHeader = "# Suggested by `config suggest` (sbd migrate) from your
 
 func appliedHeader(legacy string) string {
 	return "# Carried over by sbd migrate from your previous Config.toml (kept as " + legacy + "): the settings\n" +
-		"# that differ from what is rendered now. The node checks the config before each start; if it rejects\n" +
+		"# that differ from what is rendered now. stacks-core checks the config before each start; if it rejects\n" +
 		"# a setting, the start stops with a message: edit or remove that setting here.\n"
 }
 
@@ -120,7 +120,7 @@ func runSuggest(confRoot string, getenv func(string) string, apply bool) error {
 		fmt.Printf("config: wrote %s from %s. Review it, then merge it into Config.overrides.toml\n", filepath.Join(s.Network, suggestedName), rel)
 	}
 	for _, k := range sg.Added {
-		fmt.Printf("config:   check %s: not in the new config (the node rejects unknown keys)\n", k)
+		fmt.Printf("config:   check %s: not in the new config (stacks-core rejects unknown keys)\n", k)
 	}
 	for _, k := range sg.FromEnv {
 		fmt.Printf("config:   differs: %s\n", k)
@@ -208,7 +208,7 @@ func Suggest(legacy, tmpl, upstream []byte, s Settings) (Suggestion, error) {
 	var hdr strings.Builder
 	hdr.WriteString(suggestedHeader)
 	if len(sg.Added) > 0 {
-		hdr.WriteString("# Not in the new config, check each (the node rejects unknown keys):\n")
+		hdr.WriteString("# Not in the new config, check each (stacks-core rejects unknown keys):\n")
 		for _, k := range sg.Added {
 			hdr.WriteString("#   " + k + "\n")
 		}

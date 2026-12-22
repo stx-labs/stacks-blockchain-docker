@@ -25,12 +25,12 @@ docker compose --profile '*' down
 docker compose up -d
 ```
 
-On start, the node and the API update their data. Some of these updates can't be undone: to go back to
+On start, stacks-core and the API update their data. Some of these updates can't be undone: to go back to
 an older version you need a backup or a snapshot. Some API releases migrate the database on their first
 start, which can take a while on mainnet. Keep the signer and node versions the same.
 
 Read the release notes before upgrading. Some stacks-core releases are **hard forks**: they must be
-installed before a given block, or the node forks away from the network (stacks-core 4.1.0, for
+installed before a given block, or stacks-core forks away from the network (stacks-core 4.1.0, for
 example). To see when a new release is out, run `sbd ui` with `SBD_UI_CHECK_RELEASES=1`.
 
 ## One service
@@ -45,9 +45,9 @@ docker compose up -d --no-deps --force-recreate stacks-blockchain-api
 # sbd: sbd update stacks-blockchain-api --version <version>
 ```
 
-While the API restarts, the node waits, then catches up. `sbd update` works on a running service:
+While the API restarts, stacks-core waits, then catches up. `sbd update` works on a running service:
 `stacks-blockchain`, `stacks-blockchain-api`, `stacks-signer` or `proxy` (or `node`, `api`, `signer`).
-It won't update the signer past the node's version: update the node first.
+It won't update the signer past stacks-core's version: update stacks-core first.
 
 ## A new postgres major
 
@@ -90,7 +90,7 @@ git pull
 
 It:
 
-- stops the old stack, the node first;
+- stops the old stack, stacks-core first;
 - adds `COMPOSE_PROFILES` to `.env`, and lists the old settings you can delete;
 - keeps the API and RPC ports open to other machines, as before (`API_BIND_ADDR` / `RPC_BIND_ADDR=0.0.0.0`).
   New installs keep them on this host only;
@@ -101,7 +101,7 @@ It:
 Without `sbd`:
 
 ```bash
-docker stop -t 1200 stacks-blockchain       # the node first, with time to stop cleanly
+docker stop -t 1200 stacks-blockchain       # stacks-core first, with time to stop cleanly
 docker compose -p compose-files down
 # add COMPOSE_PROFILES=node,api to .env, and API_BIND_ADDR=0.0.0.0 and RPC_BIND_ADDR=0.0.0.0 to keep the ports open
 docker compose run --rm config suggest --apply

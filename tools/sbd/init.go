@@ -301,11 +301,11 @@ func runInit(c *Ctx, p Prompter, answers map[string]string, start bool) (int, er
 				return usagef("%s must be a 64-character hex private key (optionally ending in 01)", keyVar)
 			}
 			p.Say(`  A signer:
-    - changes the node's config (stacker = true, and an event observer for the signer);
-    - becomes a liveness dependency: the node waits on it, so a stopped signer stalls the node;
+    - changes stacks-core's config (stacker = true, and an event observer for the signer);
+    - becomes a liveness dependency: stacks-core waits on it, so a stopped signer stalls stacks-core;
     - signs only with a key registered on chain through stacking (stacked or delegated STX);
     - keeps the key in .env and Signer.toml: back it up, and never use it on a second signer;
-    - can sign only once the node is at the tip, and should be monitored (it affects the network).`)
+    - can sign only once stacks-core is at the tip, and should be monitored (it affects the network).`)
 			if !p.Confirm("Continue with the signer?", true) {
 				profiles = slices.DeleteFunc(profiles, func(s string) bool { return s == "signer" })
 			} else {
@@ -461,7 +461,7 @@ func runInit(c *Ctx, p Prompter, answers map[string]string, start bool) (int, er
 				if err == nil {
 					st.set("STACKS_P2P_ADDRESS", a)
 					if hasData(dataDir(c, "node")) && a != current {
-						p.Say("  The node advertises it once its peer database is rebuilt: see docs/requirements.md#behind-a-nat")
+						p.Say("  stacks-core advertises it once its peer database is rebuilt: see docs/requirements.md#behind-a-nat")
 					}
 					break
 				}
@@ -615,23 +615,23 @@ func initNotes(p Prompter, st *initState, profiles []string, bootstrap string, d
 			p.Say("    sbd env get %-24s # grep '^%s=' .env", k, k)
 		}
 	}
-	p.Say("  API:        http://127.0.0.1:%s (this host only)", orDefault(st.get("STACKS_BLOCKCHAIN_API_PORT"), "3999"))
-	p.Say("  Node RPC:   http://127.0.0.1:%s/v2/info", orDefault(st.get("STACKS_CORE_RPC_PORT"), "20443"))
+	p.Say("  API:         http://127.0.0.1:%s (this host only)", orDefault(st.get("STACKS_BLOCKCHAIN_API_PORT"), "3999"))
+	p.Say("  stacks-core: http://127.0.0.1:%s/v2/info", orDefault(st.get("STACKS_CORE_RPC_PORT"), "20443"))
 	if slices.Contains(profiles, "proxy") {
 		switch {
 		case st.get("PROXY_TLS") == "1" && st.get("PROXY_DOMAIN") != "":
-			p.Say("  Proxy:      https://%s (the API, for other machines; Let's Encrypt certificate)", st.get("PROXY_DOMAIN"))
+			p.Say("  Proxy:       https://%s (the API, for other machines; Let's Encrypt certificate)", st.get("PROXY_DOMAIN"))
 		case st.get("PROXY_TLS") == "1":
-			p.Say("  Proxy:      https://<this host>:%s (the API, for other machines; self-signed certificate)", orDefault(st.get("PROXY_HTTPS_PORT"), "443"))
+			p.Say("  Proxy:       https://<this host>:%s (the API, for other machines; self-signed certificate)", orDefault(st.get("PROXY_HTTPS_PORT"), "443"))
 		default:
-			p.Say("  Proxy:      http://<this host>:%s (the API, for other machines)", orDefault(st.get("PROXY_HTTP_PORT"), "80"))
+			p.Say("  Proxy:       http://<this host>:%s (the API, for other machines)", orDefault(st.get("PROXY_HTTP_PORT"), "80"))
 		}
 	}
 	if slices.Contains(profiles, "monitoring") {
-		p.Say("  Grafana:    http://127.0.0.1:%s (user admin)", orDefault(st.get("GRAFANA_PORT"), "3000"))
+		p.Say("  Grafana:     http://127.0.0.1:%s (user admin)", orDefault(st.get("GRAFANA_PORT"), "3000"))
 	}
 	if slices.Contains(profiles, "signer") {
-		p.Say("  Signer:     signs once the node is at the tip and its key is registered through stacking")
+		p.Say("  Signer:      signs once stacks-core is at the tip and its key is registered through stacking")
 	}
 	if !started {
 		next := []string{"sbd doctor"}

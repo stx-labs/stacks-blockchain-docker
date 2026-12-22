@@ -3,9 +3,9 @@
 `sbd doctor` checks the usual causes first: the Compose version, Docker, `.env`, how full your disks are,
 memory, and services left running.
 
-## The node makes no progress and has no outbound peers
+## stacks-core makes no progress and has no outbound peers
 
-If the node's log keeps saying "missing affirmed anchor stacks block", and
+If stacks-core's log keeps saying "missing affirmed anchor stacks block", and
 `curl -s localhost:20443/v2/neighbors` shows no outbound peers, your stacks-core is probably older than
 a hard fork the network has activated: the other nodes no longer talk to it. Update to the current
 release: `git pull`, then `sbd update --all` (see [Upgrading](./upgrade.md)).
@@ -13,12 +13,12 @@ release: `git pull`, then `sbd update --all` (see [Upgrading](./upgrade.md)).
 ## The API stays "unhealthy" while syncing from scratch
 
 At first, the API logs "Unable to load PoX constants … No such chain tip", and its health check fails.
-That's expected: the API waits until the node has processed its first blocks, and starts once it has.
+That's expected: the API waits until stacks-core has processed its first blocks, and starts once it has.
 
-## "Connection broken; retrying" in the node's log
+## "Connection broken; retrying" in stacks-core's log
 
-The node can't keep a connection to its Bitcoin node. With the default, `bitcoin.mainnet.stacks.org`,
-that's usually because it's shared by many nodes and busy; the node keeps retrying. Point `BTC_HOST` at
+stacks-core can't keep a connection to its Bitcoin node. With the default, `bitcoin.mainnet.stacks.org`,
+that's usually because it's shared by many nodes and busy; stacks-core keeps retrying. Point `BTC_HOST` at
 your own Bitcoin node if you can.
 
 ## Postgres: "No space left on device"
@@ -44,9 +44,9 @@ local DNS, or turn on "NAT loopback" on the router.
 
 Docker sometimes gets stuck. Restart it and try again, e.g. `sudo systemctl restart docker`.
 
-## The API and the node are out of step
+## The API and stacks-core are out of step
 
-If the node stops syncing and the API logs something like
+If stacks-core stops syncing and the API logs something like
 `DB does not contain a parent block at height 1970`, the API's database no longer matches the chain. Start
 both again from the same snapshot:
 

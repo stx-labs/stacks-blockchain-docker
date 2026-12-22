@@ -1,7 +1,7 @@
 ## Stacks blockchain stack, runnable with plain Docker Compose from the repo root:
 ##   cp sample.env .env          # then edit NETWORK, COMPOSE_PROFILES, versions, credentials
 ##   docker compose up -d        # starts the profiles listed in COMPOSE_PROFILES (default: node,api)
-##   docker compose --profile '*' down   # graceful stop of everything (node first, up to STACKS_SHUTDOWN_TIMEOUT)
+##   docker compose --profile '*' down   # graceful stop of everything (stacks-core first, up to STACKS_SHUTDOWN_TIMEOUT)
 ##
 ## Profiles: node (stacks-node), api (API + postgres), signer, proxy (Caddy), monitoring.
 ## The one-shot `config` job renders conf/${NETWORK}/Config.toml (and Signer.toml) on every `up`;
@@ -11,7 +11,7 @@
 name: stacks-blockchain-docker
 
 services:
-  ## Renders the node/signer config from the templates, .env and the overrides files (tools/config)
+  ## Renders the stacks-core/signer config from the templates, .env and the overrides files (tools/config)
   config:
     build:
       context: .
@@ -53,7 +53,7 @@ services:
     volumes:
       - ./conf:/conf
 
-  ## Validates the rendered config with the pinned node before the node starts (catches an outdated template the node would reject)
+  ## Validates the rendered config with the pinned stacks-core before it starts (catches an outdated template it would reject)
   config-check:
     image: ghcr.io/stacks-network/stacks-core:${STACKS_BLOCKCHAIN_VERSION:-4.1.0}
     restart: "no"
@@ -143,8 +143,8 @@ services:
       - BNS_IMPORT_DIR
     volumes:
       - ${DATA_ROOT:-./persistent-data}/bns-data:/bns-data
-    ## The API opens its event port (3700) right away but serves HTTP only once the node's RPC
-    ## answers, i.e. after the node's initial Bitcoin header sync: same start period as the node
+    ## The API opens its event port (3700) right away but serves HTTP only once stacks-core's RPC
+    ## answers, i.e. after its initial Bitcoin header sync: same start period as stacks-core
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+(process.env.STACKS_BLOCKCHAIN_API_PORT||3999)+'/extended/v1/status').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
@@ -188,18 +188,18 @@ services:
     depends_on:
       config-check:
         condition: service_completed_successfully
-      ## The node blocks on its API observer while the API is down, so start the API first.
-      ## Not service_healthy: the API's HTTP side waits for the node's RPC (that would deadlock);
-      ## its event port, which is all the node needs, is up as soon as it starts
+      ## stacks-core blocks on its API observer while the API is down, so start the API first.
+      ## Not service_healthy: the API's HTTP side waits for stacks-core's RPC (that would deadlock);
+      ## its event port, which is all stacks-core needs, is up as soon as it starts
       stacks-blockchain-api:
         condition: service_started
         required: false
-      ## Same for the signer observer. This also orders `down`: the node stops before its observers;
-      ## stopping an observer first leaves the node retrying deliveries until it is killed
+      ## Same for the signer observer. This also orders `down`: stacks-core stops before its observers;
+      ## stopping an observer first leaves stacks-core retrying deliveries until it is killed
       stacks-signer:
         condition: service_started
         required: false
-      ## Only orders `down`: monitoring keeps running until the node has stopped
+      ## Only orders `down`: monitoring keeps running until stacks-core has stopped
       prometheus:
         condition: service_started
         required: false
@@ -221,7 +221,7 @@ services:
       timeout: 5s
       retries: 3
       start_period: 60s
-    ## Starts before the node (the node depends on it) and retries until the node's RPC answers
+    ## Starts before stacks-core (which depends on it) and retries until stacks-core's RPC answers
     depends_on:
       signer-config-check:
         condition: service_completed_successfully
@@ -274,7 +274,7 @@ services:
         condition: service_healthy
         required: false
 
-  ## Seed the node + API from a Hiro archive snapshot, with the stack stopped:
+  ## Seed stacks-core + the API from a Hiro archive snapshot, with the stack stopped:
   ##   docker compose --profile '*' down && docker compose run --rm seed [--dry-run] [--yes]
   ## Local archives: put them in SEED_DOWNLOAD_DIR and add --chainstate <file> --pgdump <file>.
   ## Refuses while the stack runs; the old data is only replaced once both parts are ready.
@@ -493,7 +493,7 @@ services:
         condition: service_healthy
         required: false
 
-  ## Dashboards (Stacks node, Containers, Host). Refuses to start without GRAFANA_ADMIN_PASSWORD;
+  ## Dashboards (stacks-core, Containers, Host). Refuses to start without GRAFANA_ADMIN_PASSWORD;
   ## MONITORING_GRAFANA=0 leaves it out
   grafana:
     image: grafana/grafana-oss:${GRAFANA_VERSION:-13.0.2}

@@ -47,7 +47,7 @@ func uiRun(c *Ctx, args []string) (int, error) {
 		return 2, usagef("ui needs a terminal; for scripts use sbd status --json")
 	}
 	if c.Remote {
-		return 2, usagef("ui runs on the node's host for now (it reads the node and API on localhost); run it there")
+		return 2, usagef("ui runs on stacks-core's host for now (it reads stacks-core and the API on localhost); run it there")
 	}
 	d, ok := c.Docker.(execDocker)
 	if !ok {
@@ -434,8 +434,8 @@ var actions = map[string][]string{
 }
 
 var confirmText = map[string]string{
-	"x": "Stop the stack? The node stops first (up to STACKS_SHUTDOWN_TIMEOUT). y/N",
-	"r": "Restart the stack? The node is offline until it's back. y/N",
+	"x": "Stop the stack? stacks-core stops first (up to STACKS_SHUTDOWN_TIMEOUT). y/N",
+	"r": "Restart the stack? stacks-core is offline until it's back. y/N",
 }
 
 // confirmPrompt is the y/N question before an action.
@@ -976,7 +976,7 @@ func (m *uiModel) problems() []problem {
 	}
 	ci := m.chain
 	if running["stacks-blockchain"] && ci.NodeErr != "" {
-		add(lvBad, "the node doesn't answer on its RPC port: %s", ci.NodeErr)
+		add(lvBad, "stacks-core doesn't answer on its RPC port: %s", ci.NodeErr)
 	}
 	if running["stacks-blockchain-api"] && ci.APIErr != "" {
 		add(lvBad, "the API doesn't answer: %s", ci.APIErr)
@@ -986,14 +986,14 @@ func (m *uiModel) problems() []problem {
 			add(lv, "%s", s)
 		}
 		if lag := ci.Tip - ci.APITip; lag > refTolerance {
-			add(lvWarn, "the API is %s blocks behind the node: is it receiving blocks?", commas(lag))
+			add(lvWarn, "the API is %s blocks behind stacks-core: is it receiving blocks?", commas(lag))
 		}
 	}
 	if d, stalled := m.burnStall(); stalled {
 		add(lvWarn, "no new Bitcoin block for %s: check the Bitcoin peer (BTC_HOST)", shortDur(d))
 	}
 	if ci.NodeErr == "" && ci.PeersIn+ci.PeersOut == 0 {
-		add(lvBad, "the node has no peers")
+		add(lvBad, "stacks-core has no peers")
 	}
 	ps = append(ps, m.signerProblems(running["stacks-signer"])...)
 	if len(ps) == 0 {
@@ -1009,9 +1009,9 @@ func (m *uiModel) poxLines() []string {
 	ci := m.chain
 	if ci.Pox == nil {
 		if ci.PoxSkipped {
-			return []string{stDim.Render("shown once the node has caught up")}
+			return []string{stDim.Render("shown once stacks-core has caught up")}
 		}
-		return []string{stDim.Render("no PoX data from the node yet")}
+		return []string{stDim.Render("no PoX data from stacks-core yet")}
 	}
 	p := ci.Pox
 	eta := func(blocks int64) string { return shortDur(time.Duration(blocks) * 10 * time.Minute) }
@@ -1034,7 +1034,7 @@ func (m *uiModel) helpLines() []string {
 		stHead.Render("sbd ui: keys"),
 		"",
 		"  s  start      sbd start (the services in COMPOSE_PROFILES)",
-		"  x  stop       sbd stop (asks first; the node stops first)",
+		"  x  stop       sbd stop (asks first; stacks-core stops first)",
 		"  r  restart    sbd restart (asks first)",
 		"  p  pull       sbd pull (then restart to use the new images)",
 		"  e  export     sbd logs export (asks first): every container's log, gzipped,",
@@ -1042,11 +1042,11 @@ func (m *uiModel) helpLines() []string {
 		"  l  logs       full-screen log: l next service, w warnings only, esc back",
 		"  q  quit       the stack keeps running",
 		"",
-		"VERSION: the image's tag. With SBD_UI_CHECK_RELEASES=1 the node, signer and API",
+		"VERSION: the image's tag. With SBD_UI_CHECK_RELEASES=1 the stacks-core, signer and API",
 		"versions are green when current, yellow with ↑ when a newer release is out.",
 		"HOST disk: how full the filesystem with the chainstate and the API database is",
 		"(chain and db when they're on different ones), and its free space; not their size.",
-		"HOST cpu and blocks: the last hour in bars of 2.5 min (node CPU averaged; new",
+		"HOST cpu and blocks: the last hour in bars of 2.5 min (stacks-core CPU averaged; new",
 		"blocks counted, so an empty bar is a stall); dots are minutes not seen yet.",
 		"",
 		stHead.Render("In a shell (not in the dashboard)"),
@@ -1160,7 +1160,7 @@ func (m *uiModel) signerProblems(running bool) []problem {
 	}
 	var ps []problem
 	if lag := m.chain.Tip - si.NodeHeight; m.chain.Tip > 0 && lag > signerMaxLag {
-		ps = append(ps, problem{fmt.Sprintf("the signer is %s blocks behind the node", commas(lag)), lvWarn})
+		ps = append(ps, problem{fmt.Sprintf("the signer is %s blocks behind stacks-core", commas(lag)), lvWarn})
 	}
 	acc, span := window(m.sigAcc)
 	rej, _ := window(m.sigRej)

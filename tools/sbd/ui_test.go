@@ -467,8 +467,8 @@ func TestProblems(t *testing.T) {
 	m.chain.PeersOut = 0
 	m.svcs[2].Started = m.now.Add(-2 * time.Minute)
 	got := texts()
-	for _, want := range []string{"the node has no peers", "stacks-blockchain restarted 2m00s ago (1 restarts)", "behind: latest block 20m00s old",
-		"the API is 120 blocks behind the node"} {
+	for _, want := range []string{"stacks-core has no peers", "stacks-blockchain restarted 2m00s ago (1 restarts)", "behind: latest block 20m00s old",
+		"the API is 120 blocks behind stacks-core"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("lacks %q: %s", want, got)
 		}
@@ -508,11 +508,11 @@ func TestProblems(t *testing.T) {
 		t.Errorf("at the tip, stalled Bitcoin: %s", got)
 	}
 	m.chain.BlockTime = m.now.Add(-20 * time.Minute)
-	if !strings.HasPrefix(got, "the node has no peers") {
+	if !strings.HasPrefix(got, "stacks-core has no peers") {
 		t.Errorf("errors don't come first: %s", got)
 	}
 	m.chain.NodeErr = "connection refused"
-	if got := texts(); !strings.Contains(got, "the node doesn't answer on its RPC port: connection refused") {
+	if got := texts(); !strings.Contains(got, "stacks-core doesn't answer on its RPC port: connection refused") {
 		t.Errorf("node down: %s", got)
 	}
 }
@@ -595,7 +595,7 @@ func TestSignerProblems(t *testing.T) {
 	}
 	m := signerFixture(t)
 	m.signer.NodeHeight -= 9
-	if got := texts(m); !strings.Contains(got, "the signer is 9 blocks behind the node") {
+	if got := texts(m); !strings.Contains(got, "the signer is 9 blocks behind stacks-core") {
 		t.Errorf("lag: %s", got)
 	}
 	m = signerFixture(t)

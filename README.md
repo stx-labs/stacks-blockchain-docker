@@ -3,7 +3,7 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Pull Requests Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg?style=flat)](http://makeapullrequest.com)
 
-Runs a Stacks blockchain node and the Stacks Blockchain API with Docker Compose. Optionally, it may also run:
+Runs a Stacks node (stacks-core) and the Stacks Blockchain API with Docker Compose. Optionally, it may also run:
 
 - _stacks-signer_ for stackers who sign blocks
 - _Caddy_ proxy to expose the API externally
@@ -23,7 +23,7 @@ You can run it two ways, and switch at any time. Both use the same settings file
 Clone the repo, then:
 
 ```bash
-cp sample.env .env          # mainnet, node and API
+cp sample.env .env          # mainnet, stacks-core and API
 docker compose up -d        # syncs from scratch; see "Start from a snapshot" for the faster way
 ```
 
@@ -40,7 +40,7 @@ Or with `sbd`, which asks a few questions, writes `.env` and can download a snap
 | Start | `docker compose up -d` | `sbd start` |
 | Status | `docker compose ps` | `sbd status`, or `sbd ui` for the dashboard |
 | Logs | `docker compose logs -f` | `sbd logs` |
-| Stop (node first) | `docker compose --profile '*' down` | `sbd stop` |
+| Stop (stacks-core first) | `docker compose --profile '*' down` | `sbd stop` |
 
 **Choose the optional services** with `COMPOSE_PROFILES` in `.env`: add `signer` (it also needs
 `SIGNER_PRIVATE_KEY`), `proxy` or `monitoring` to `node,api`.
@@ -74,15 +74,15 @@ More in [Usage](./docs/usage.md).
 
 ## Accessing the services
 
-After a start, the node first downloads Bitcoin headers before opening the HTTP port.
+After a start, stacks-core first downloads Bitcoin headers before opening the HTTP port.
 
 ```bash
-curl -sL localhost:20443/v2/info | jq     # the node
+curl -sL localhost:20443/v2/info | jq     # stacks-core
 curl -sL localhost:3999/extended | jq     # the API
 curl -sL localhost/v2/info | jq           # through the proxy
 ```
 
-- Only the node's P2P port is open to other machines.
+- Only stacks-core's P2P port is open to other machines.
 - To share the API, add the `proxy` profile (HTTP on
   port 80; HTTPS with `PROXY_TLS=1`).
 
