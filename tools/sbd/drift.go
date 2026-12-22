@@ -35,10 +35,14 @@ type driftMsg struct {
 	recreate   []string // container names
 	settingsAt time.Time
 	configHash string // what the config job's container would be labelled with now
+	env        *Env   // .env as it is now, re-read each time (it may have been edited since sbd ui started)
 }
 
 func collectDrift(c *Ctx) driftMsg {
 	var m driftMsg
+	if env, err := LoadEnv(filepath.Join(c.Dir, ".env")); err == nil {
+		m.env = env
+	}
 	if out, err := c.Docker.Output(configHashArgs); err == nil {
 		if f := strings.Fields(string(out)); len(f) == 2 && f[0] == "config" {
 			m.configHash = f[1]
@@ -103,6 +107,16 @@ func (m *uiModel) driftProblems(add func(lv int, format string, a ...any)) {
 		default:
 			stale = append(stale, s.Service)
 		}
+	}
+	// A pin set back below the running version: up would downgrade it, which can fail on migrated data
+	var up []Container
+	for _, s := range m.svcs {
+		up = append(up, Container{Service: s.Service, State: s.State, Image: s.Image})
+	}
+	for _, d := range pinDowngrades(m.drift.env, up) {
+		stale = slices.DeleteFunc(stale, func(s string) bool { return s == updatables[d.name].service })
+		add(lvBad, "%s. Going back can fail on data the newer version migrated: put the pin back (sbd env set %s=%s), "+
+			"or, to downgrade anyway, sbd update %s=%s --allow-downgrade", d, d.key, d.have, d.name, d.pin)
 	}
 	if len(stale) > 0 {
 		slices.Sort(stale)

@@ -818,3 +818,31 @@ not json
 		t.Errorf("recreate %v, hash %q", got.recreate, got.configHash)
 	}
 }
+
+// .env set back below the running version: say it's a downgrade, not "sbd start" (owner, 2026-12-22)
+func TestDriftPinDowngrade(t *testing.T) {
+	m := uiFixture(t)
+	for i := range m.svcs {
+		if m.svcs[i].Service == "stacks-blockchain" {
+			m.svcs[i].Image = "ghcr.io/stacks-network/stacks-core:4.1.1"
+			m.drift.recreate = []string{m.svcs[i].Name}
+		}
+	}
+	m.drift.env = mustParse(t, "STACKS_CORE_VERSION=4.1.0\n")
+	var got []string
+	m.driftProblems(func(_ int, f string, a ...any) { got = append(got, fmt.Sprintf(f, a...)) })
+	all := strings.Join(got, " | ")
+	if !strings.Contains(all, "stacks-core: .env pins 4.1.0, older than the running 4.1.1. Going back can fail") ||
+		!strings.Contains(all, "sbd env set STACKS_CORE_VERSION=4.1.1") || !strings.Contains(all, "sbd update node=4.1.0 --allow-downgrade") ||
+		strings.Contains(all, "older configuration") {
+		t.Errorf("%s", all)
+	}
+	// The older pin name counts too; the same version is no downgrade
+	m.drift.env = mustParse(t, "STACKS_BLOCKCHAIN_VERSION=4.1.0\n")
+	if d := pinDowngrades(m.drift.env, []Container{{Service: "stacks-blockchain", State: "running", Image: "x/stacks-core:4.1.1"}}); len(d) != 1 {
+		t.Errorf("old name: %v", d)
+	}
+	if d := pinDowngrades(mustParse(t, "STACKS_CORE_VERSION=4.1.1\n"), []Container{{Service: "stacks-blockchain", State: "running", Image: "x/stacks-core:4.1.1"}}); len(d) != 0 {
+		t.Errorf("same: %v", d)
+	}
+}

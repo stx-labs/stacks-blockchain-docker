@@ -178,6 +178,39 @@ func downgrades(c *Ctx, ts []target) []string {
 	return out
 }
 
+// pinDown is a running service whose .env pin is older than the version it runs.
+type pinDown struct {
+	name, key, pin, have string
+}
+
+func (d pinDown) String() string {
+	return fmt.Sprintf("%s: .env pins %s, older than the running %s", componentName[d.name], d.pin, d.have)
+}
+
+// pinDowngrades: what `up` would downgrade, because .env was set back by hand (owner, 2026-12-22: sbd
+// start would have recreated stacks-core 4.1.1 as 4.1.0).
+func pinDowngrades(env *Env, up []Container) []pinDown {
+	if env == nil {
+		return nil
+	}
+	var out []pinDown
+	for _, name := range order {
+		u := updatables[name]
+		pin, _ := env.Get(u.pin)
+		if old, ok := legacyPins[u.pin]; ok && pin == "" {
+			pin, _ = env.Get(old)
+		}
+		i := slices.IndexFunc(up, func(ct Container) bool { return ct.Service == u.service && ct.State == "running" })
+		if pin == "" || i < 0 {
+			continue
+		}
+		if have := imageVersion(up[i].Image); have != "" && newer(have, pin) {
+			out = append(out, pinDown{name, u.pin, pin, have})
+		}
+	}
+	return out
+}
+
 const downgradeRisk = "newer versions often migrate their data on first start, and an older one may then fail to start " +
 	"(stacks-core 4.1.0 after 4.1.1 loops on \"Parse error\"). Check the release notes"
 

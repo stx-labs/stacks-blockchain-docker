@@ -29,8 +29,9 @@ docker compose up -d
 On start, stacks-core and the API update their data. Some of these updates can't be undone: to go back to
 an older version you need a backup or a snapshot. Some API releases migrate the database on their first
 start, which can take a while on mainnet. Keep the signer and stacks-core versions the same.
-`sbd update` refuses to go back to an older version unless you add `--allow-downgrade`: an older
-stacks-core may not start on data a newer one migrated (4.1.0 after 4.1.1 loops on "Parse error").
+`sbd update` refuses to go back to an older version unless you add `--allow-downgrade`, and so do
+`sbd start` and `sbd restart` when `.env` was set back below what runs: an older stacks-core may not
+start on data a newer one migrated (4.1.0 after 4.1.1 loops on "Parse error").
 
 Read the release notes before upgrading. Some stacks-core releases are **hard forks**: they must be
 installed before a given block, or stacks-core forks away from the network (stacks-core 4.1.0, for

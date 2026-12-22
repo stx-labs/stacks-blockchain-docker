@@ -650,3 +650,20 @@ func TestEnvRename(t *testing.T) {
 		t.Error("renamed although NEW is set")
 	}
 }
+
+// sbd start and restart don't downgrade a running service whose pin was set back by hand
+func TestStartRefusesAPinDowngrade(t *testing.T) {
+	dir := project(t, sampleEnv+"STACKS_CORE_VERSION=4.1.0\n")
+	ps := `{"Service":"stacks-blockchain","Name":"stacks-blockchain","State":"running","Image":"ghcr.io/stacks-network/stacks-core:4.1.1"}`
+	for _, cmd := range []string{"start", "restart"} {
+		d := &fakeDocker{ps: ps}
+		code, _, errOut := sbd(t, dir, d, cmd)
+		if code != 2 || !strings.Contains(errOut, "stacks-core: .env pins 4.1.0, older than the running 4.1.1") ||
+			!strings.Contains(errOut, "sbd env set STACKS_CORE_VERSION=4.1.1") || len(d.ran) != 0 {
+			t.Errorf("%s: exit %d %q, ran %v", cmd, code, errOut, d.ran)
+		}
+	}
+	if code, _, errOut := sbd(t, dir, &fakeDocker{ps: ps}, "start", "--allow-downgrade"); code != 0 {
+		t.Errorf("allowed: exit %d %q", code, errOut)
+	}
+}
