@@ -770,8 +770,15 @@ func TestDrift(t *testing.T) {
 	if got := problems(); !strings.Contains(got, "stacks-blockchain, stacks-blockchain-api (sbd start recreates just these; stacks-core stops cleanly first") {
 		t.Errorf("stacks-core changed: %s", got)
 	}
-	// compose would recreate the config job: .env values it renders from changed
-	m.drift.recreate = []string{"x-config-1"}
+	// The dry run always says it would recreate the (built) config job: not a change by itself
+	cfg := len(m.svcs) - 1
+	m.svcs[cfg].Labels += ",com.docker.compose.config-hash=aaa"
+	m.drift.recreate, m.drift.configHash = []string{"x-config-1"}, "aaa"
+	if got := problems(); strings.Contains(got, "settings changed") {
+		t.Errorf("config job, same hash: %s", got)
+	}
+	// Its hash changed: .env values it renders from changed
+	m.drift.configHash = "bbb"
 	if got := problems(); !strings.Contains(got, "stacks-core's settings changed since it started: sbd update node restarts just stacks-core") || strings.Contains(got, "older configuration") {
 		t.Errorf("config job: %s", got)
 	}
@@ -805,8 +812,9 @@ func TestCollectDrift(t *testing.T) {
 {"id":"Container postgres","status":"Working","text":"Running"}
 not json
 `}
+	d.hash = "config e798da2d\n"
 	got := collectDrift(&Ctx{Docker: d, Env: mustParse(t, "NETWORK=mainnet\n")})
-	if strings.Join(got.recreate, ",") != "stacks-blockchain-docker-config-1,stacks-blockchain-api" {
-		t.Errorf("recreate %v", got.recreate)
+	if strings.Join(got.recreate, ",") != "stacks-blockchain-docker-config-1,stacks-blockchain-api" || got.configHash != "e798da2d" {
+		t.Errorf("recreate %v, hash %q", got.recreate, got.configHash)
 	}
 }

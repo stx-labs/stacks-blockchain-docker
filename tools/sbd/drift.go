@@ -15,13 +15,18 @@ import (
 // changes nothing and reports each container it would recreate, by compose's own rules (comparing
 // `config --hash` with the containers' labels disagreed with them). Also checked:
 //   - the templates and overrides the config job renders from, against stacks-core's start time: a newer
-//     one is a Config.toml the node hasn't loaded yet (.env values reach it through the config job,
-//     which the dry run covers);
+//     one is a Config.toml the node hasn't loaded yet;
+//   - the .env values the config job renders: its container's config-hash label against `config --hash
+//     config`. Not the dry run: the job is built (pull_policy: build), so a dry run always says it would
+//     recreate it (owner, 2026-12-22: "settings changed" right after an update). The hash covers its
+//     resolved environment, so it differs exactly when a value it renders changed;
 //   - the checkout the containers were started from, when it isn't this one.
 
 var upDryRunArgs = []string{"compose", "--progress", "json", "up", "-d", "--dry-run"}
 
-// oneShot are the jobs `up` runs once; recreating config means the node's settings changed.
+var configHashArgs = []string{"compose", "config", "--hash", "config"}
+
+// oneShot are the jobs `up` runs once: recreating one isn't a stale service.
 var oneShot = []string{"config", "config-check", "signer-config-check", "build-indexes"}
 
 // driftMsg is the checkout's view: the containers `up` would recreate, and when a template or override
@@ -29,10 +34,16 @@ var oneShot = []string{"config", "config-check", "signer-config-check", "build-i
 type driftMsg struct {
 	recreate   []string // container names
 	settingsAt time.Time
+	configHash string // what the config job's container would be labelled with now
 }
 
 func collectDrift(c *Ctx) driftMsg {
 	var m driftMsg
+	if out, err := c.Docker.Output(configHashArgs); err == nil {
+		if f := strings.Fields(string(out)); len(f) == 2 && f[0] == "config" {
+			m.configHash = f[1]
+		}
+	}
 	if r, ok := c.Docker.(stderrReader); ok {
 		out, _ := r.Stderr(upDryRunArgs)
 		for _, l := range strings.Split(string(out), "\n") {
@@ -78,12 +89,16 @@ func (m *uiModel) driftProblems(add func(lv int, format string, a ...any)) {
 			add(lvWarn, "the stack was started from another checkout: %s", dir)
 			return
 		}
+		if s.Service == "config" {
+			if have := label(s.Labels, "com.docker.compose.config-hash"); have != "" && m.drift.configHash != "" && have != m.drift.configHash {
+				settings = true
+			}
+			continue
+		}
 		if !slices.Contains(m.drift.recreate, s.Name) {
 			continue
 		}
 		switch {
-		case s.Service == "config":
-			settings = true
 		case slices.Contains(oneShot, s.Service), s.State != "running":
 		default:
 			stale = append(stale, s.Service)

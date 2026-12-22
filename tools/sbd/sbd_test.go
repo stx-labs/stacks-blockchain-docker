@@ -31,6 +31,7 @@ type fakeDocker struct {
 	legacy  string // docker ps -q output for the old layout's project
 	exit    int
 	failOn  string // a Run whose command contains this exits 1
+	hash    string // docker compose config --hash config output
 	ran     []string
 }
 
@@ -55,6 +56,8 @@ func (f *fakeDocker) Output(args []string) ([]byte, error) {
 		return []byte(`{"ServerVersion":"28.0.0","OperatingSystem":"Debian","Architecture":"x86_64","MemTotal":68719476736,"NCPU":20}`), nil
 	case "compose --profile * config --format json":
 		return []byte(f.config), nil
+	case "compose config --hash config":
+		return []byte(f.hash), nil
 	}
 	if args[0] == "inspect" {
 		return []byte(f.inspect), nil
