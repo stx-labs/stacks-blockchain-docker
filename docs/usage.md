@@ -26,8 +26,9 @@ It uses Go 1.27 or newer if you have it, and Docker otherwise.
 | First setup | `cp sample.env .env`, then edit it | `sbd init` |
 | Start | `docker compose up -d` | `sbd start` |
 | Add `proxy` or `monitoring`, also while running | add it to `COMPOSE_PROFILES`, then `docker compose up -d` | `sbd start --with monitoring` |
+| Apply what an update changed, while running | `docker compose up -d` (recreates only the services whose definition changed) | `sbd start` |
 | Change network, add the signer, or remove a service | edit `NETWORK`, `COMPOSE_PROFILES`, then `docker compose --profile '*' down` and `docker compose up -d` | `sbd restart --network testnet --with signer` |
-| Stop (node first) | `docker compose --profile '*' down` | `sbd stop` |
+| Stop (stacks-core first) | `docker compose --profile '*' down` | `sbd stop` |
 | Restart | `docker compose --profile '*' down`, then `docker compose up -d` | `sbd restart` |
 | Status | `docker compose --profile '*' ps --all` | `sbd status` |
 | Follow the logs | `docker compose logs -f --tail 100` | `sbd logs` |
@@ -53,8 +54,8 @@ without `sbd`.
 
 | Profile | Runs | Notes |
 |---|---|---|
-| `node` | the Stacks node | always on |
-| `api` | the API and its postgres database | always on. The node waits for the API to take each block |
+| `node` | stacks-core, the Stacks node | always on |
+| `api` | the API and its postgres database | always on. stacks-core waits for the API to take each block |
 | `signer` | stacks-signer | needs `SIGNER_PRIVATE_KEY` (`TESTNET_SIGNER_PRIVATE_KEY` on testnet) |
 | `proxy` | Caddy, on port 80 | shares the API with other machines (below) |
 | `monitoring` | Prometheus and Grafana | see [Monitoring](./monitoring.md) |
@@ -62,13 +63,16 @@ without `sbd`.
 After removing a profile, stop with `docker compose --profile '*' down` (or `sbd stop`). A plain
 `down` leaves that profile's containers running.
 
+stacks-core's service keeps its older name, `stacks-blockchain` (as in `docker compose logs
+stacks-blockchain`), so existing installs and scripts keep working. In `sbd`, `node` works too.
+
 ## Exposing services
 
-By default, services are only reachable from localhost (`127.0.0.1`), except the node's P2P port, which other nodes use.
+By default, services are only reachable from localhost (`127.0.0.1`), except stacks-core's P2P port, which other nodes use.
 
 | To | Do |
 |---|---|
-| Share the API | add `proxy` to `COMPOSE_PROFILES`. It also serves the node's `/v2/*` routes |
+| Share the API | add `proxy` to `COMPOSE_PROFILES`. It also serves stacks-core's `/v2/*` routes |
 | Use HTTPS | `PROXY_TLS=1`. With `PROXY_DOMAIN=api.example.org` you get a Let's Encrypt certificate: the name must point at this host, and ports 80 and 443 must be reachable from the internet. Without a domain, the certificate is self-signed |
 | Open the API or RPC port directly | `API_BIND_ADDR=0.0.0.0` / `RPC_BIND_ADDR=0.0.0.0` |
 | Use the database from this host | `POSTGRES_LOCAL=1` (on `127.0.0.1:5432`), or `docker compose exec postgres psql -U postgres` (or your `PG_USER`) |
@@ -80,10 +84,10 @@ By default, services are only reachable from localhost (`127.0.0.1`), except the
 commit the checkout is at; PROBLEMS says when `sbd` was built from another one and needs rebuilding.
 
 - **Services:** version, state, health, uptime, CPU, memory, disk activity, restarts. With
-  `SBD_UI_CHECK_RELEASES=1`, the node, signer and API versions are green when current and yellow with ↑
-  when a newer release is out (PROBLEMS then says how to update). If the check can't reach GitHub, the
+  `SBD_UI_CHECK_RELEASES=1`, the stacks-core, signer and API versions are green when current and yellow with ↑
+  when a newer release is out (`u` updates it, see [Upgrading](./upgrade.md#one-service-or-several)). If the check can't reach GitHub, the
   versions just show uncoloured.
-- **Chain:** the node's and the API's heights, whether it's synced, peers.
+- **Chain:** stacks-core's and the API's heights, whether it's synced, peers.
 - **Host:** disk and memory use, load, and the last hour of CPU and blocks.
 - **PoX:** the stacking cycle, its phase, STX stacked, and signatures on the latest block.
 - **Signer** (if running): blocks accepted and rejected, and response time.
@@ -92,14 +96,15 @@ commit the checkout is at; PROBLEMS says when `sbd` was built from another one a
   release.
 
 Keys: `l` opens a service's log (`w` shows only warnings and errors), `s`/`x`/`r`/`p` start, stop,
-restart and pull, `e` saves the logs, and `q` quits and leaves the stack running.
+restart and pull, `u` updates (when a newer version is out), `e` saves the logs, and `q` quits and leaves
+the stack running.
 
 "Synced" means the latest block is under 5 minutes old. To compare with a public node instead, set
 `SBD_UI_REFERENCE_API=https://api.hiro.so`. Without it, the dashboard makes no outside calls.
 
 ## Stopping
 
-The node stops first and gets up to `STACKS_SHUTDOWN_TIMEOUT` seconds (20 minutes) to finish cleanly.
+stacks-core stops first and gets up to `STACKS_SHUTDOWN_TIMEOUT` seconds (20 minutes) to finish cleanly.
 Don't add `-t` to `down`: it would cut that short.
 
 ## Logs

@@ -467,8 +467,8 @@ func TestProblems(t *testing.T) {
 	m.chain.PeersOut = 0
 	m.svcs[2].Started = m.now.Add(-2 * time.Minute)
 	got := texts()
-	for _, want := range []string{"the node has no peers", "stacks-blockchain restarted 2m00s ago (1 restarts)", "behind: latest block 20m00s old",
-		"the API is 120 blocks behind the node"} {
+	for _, want := range []string{"stacks-core has no peers", "stacks-blockchain restarted 2m00s ago (1 restarts)", "behind: latest block 20m00s old",
+		"the API is 120 blocks behind stacks-core"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("lacks %q: %s", want, got)
 		}
@@ -508,11 +508,11 @@ func TestProblems(t *testing.T) {
 		t.Errorf("at the tip, stalled Bitcoin: %s", got)
 	}
 	m.chain.BlockTime = m.now.Add(-20 * time.Minute)
-	if !strings.HasPrefix(got, "the node has no peers") {
+	if !strings.HasPrefix(got, "stacks-core has no peers") {
 		t.Errorf("errors don't come first: %s", got)
 	}
 	m.chain.NodeErr = "connection refused"
-	if got := texts(); !strings.Contains(got, "the node doesn't answer on its RPC port: connection refused") {
+	if got := texts(); !strings.Contains(got, "stacks-core doesn't answer on its RPC port: connection refused") {
 		t.Errorf("node down: %s", got)
 	}
 }
@@ -595,7 +595,7 @@ func TestSignerProblems(t *testing.T) {
 	}
 	m := signerFixture(t)
 	m.signer.NodeHeight -= 9
-	if got := texts(m); !strings.Contains(got, "the signer is 9 blocks behind the node") {
+	if got := texts(m); !strings.Contains(got, "the signer is 9 blocks behind stacks-core") {
 		t.Errorf("lag: %s", got)
 	}
 	m = signerFixture(t)
@@ -762,12 +762,24 @@ func TestDrift(t *testing.T) {
 	}
 	// compose would recreate the API: its configuration changed since it started
 	m.drift.recreate = []string{m.svcs[api].Name}
-	if got := problems(); !strings.Contains(got, "started from an older configuration: stacks-blockchain-api (sbd restart to apply)") {
+	if got := problems(); !strings.Contains(got, "started from an older configuration: stacks-blockchain-api (sbd start recreates just these)") {
 		t.Errorf("a changed config: %s", got)
 	}
-	// compose would recreate the config job: .env values it renders from changed
-	m.drift.recreate = []string{"x-config-1"}
-	if got := problems(); !strings.Contains(got, "stacks-core's settings changed since it started") || strings.Contains(got, "older configuration") {
+	// stacks-core among them: the hint says it stops cleanly first
+	m.drift.recreate = []string{m.svcs[api].Name, m.svcs[node].Name}
+	if got := problems(); !strings.Contains(got, "stacks-blockchain, stacks-blockchain-api (sbd start recreates just these; stacks-core stops cleanly first") {
+		t.Errorf("stacks-core changed: %s", got)
+	}
+	// The dry run always says it would recreate the (built) config job: not a change by itself
+	cfg := len(m.svcs) - 1
+	m.svcs[cfg].Labels += ",com.docker.compose.config-hash=aaa"
+	m.drift.recreate, m.drift.configHash = []string{"x-config-1"}, "aaa"
+	if got := problems(); strings.Contains(got, "settings changed") {
+		t.Errorf("config job, same hash: %s", got)
+	}
+	// Its hash changed: .env values it renders from changed
+	m.drift.configHash = "bbb"
+	if got := problems(); !strings.Contains(got, "stacks-core's settings changed since it started: sbd update node restarts just stacks-core") || strings.Contains(got, "older configuration") {
 		t.Errorf("config job: %s", got)
 	}
 	m.drift.recreate = nil
@@ -800,8 +812,37 @@ func TestCollectDrift(t *testing.T) {
 {"id":"Container postgres","status":"Working","text":"Running"}
 not json
 `}
+	d.hash = "config e798da2d\n"
 	got := collectDrift(&Ctx{Docker: d, Env: mustParse(t, "NETWORK=mainnet\n")})
-	if strings.Join(got.recreate, ",") != "stacks-blockchain-docker-config-1,stacks-blockchain-api" {
-		t.Errorf("recreate %v", got.recreate)
+	if strings.Join(got.recreate, ",") != "stacks-blockchain-docker-config-1,stacks-blockchain-api" || got.configHash != "e798da2d" {
+		t.Errorf("recreate %v, hash %q", got.recreate, got.configHash)
+	}
+}
+
+// .env set back below the running version: say it's a downgrade, not "sbd start" (owner, 2026-12-22)
+func TestDriftPinDowngrade(t *testing.T) {
+	m := uiFixture(t)
+	for i := range m.svcs {
+		if m.svcs[i].Service == "stacks-blockchain" {
+			m.svcs[i].Image = "ghcr.io/stacks-network/stacks-core:4.1.1"
+			m.drift.recreate = []string{m.svcs[i].Name}
+		}
+	}
+	m.drift.env = mustParse(t, "STACKS_CORE_VERSION=4.1.0\n")
+	var got []string
+	m.driftProblems(func(_ int, f string, a ...any) { got = append(got, fmt.Sprintf(f, a...)) })
+	all := strings.Join(got, " | ")
+	if !strings.Contains(all, "stacks-core: .env pins 4.1.0, older than the running 4.1.1. Going back can fail") ||
+		!strings.Contains(all, "sbd env set STACKS_CORE_VERSION=4.1.1") || !strings.Contains(all, "sbd update node=4.1.0 --allow-downgrade") ||
+		strings.Contains(all, "older configuration") {
+		t.Errorf("%s", all)
+	}
+	// The older pin name counts too; the same version is no downgrade
+	m.drift.env = mustParse(t, "STACKS_BLOCKCHAIN_VERSION=4.1.0\n")
+	if d := pinDowngrades(m.drift.env, []Container{{Service: "stacks-blockchain", State: "running", Image: "x/stacks-core:4.1.1"}}); len(d) != 1 {
+		t.Errorf("old name: %v", d)
+	}
+	if d := pinDowngrades(mustParse(t, "STACKS_CORE_VERSION=4.1.1\n"), []Container{{Service: "stacks-blockchain", State: "running", Image: "x/stacks-core:4.1.1"}}); len(d) != 0 {
+		t.Errorf("same: %v", d)
 	}
 }

@@ -1,11 +1,12 @@
 # Upgrades
 
-The image versions are set in `.env`: `STACKS_BLOCKCHAIN_VERSION`, `STACKS_SIGNER_VERSION`,
-`STACKS_BLOCKCHAIN_API_VERSION` and `POSTGRES_VERSION`.
+The image versions are set in `.env`: `STACKS_CORE_VERSION`, `STACKS_SIGNER_VERSION`,
+`STACKS_BLOCKCHAIN_API_VERSION` and `POSTGRES_VERSION`. An older `.env` names the first one
+`STACKS_BLOCKCHAIN_VERSION`: that still works, and `sbd update` or `sbd migrate` renames it.
 
 ## New versions
 
-The easiest way is to take the versions in `sample.env`, which this repo was tested with:
+The easiest way is to take the versions pinned in `sample.env`, which CI checks together:
 
 ```bash
 git pull
@@ -14,7 +15,7 @@ sbd update --all          # sets the versions, pulls and restarts
 ```
 
 It keeps any version you've set newer, and doesn't touch `POSTGRES_VERSION`. It doesn't apply a version
-you set yourself in `.env`: for that, use `sbd update <service>` ([One service](#one-service)), or
+you set yourself in `.env`: for that, use `sbd update <service>` ([One service, or several](#one-service-or-several)), or
 `sbd pull && sbd restart` for everything.
 
 Without `sbd`, set the versions in `.env`, then:
@@ -25,15 +26,18 @@ docker compose --profile '*' down
 docker compose up -d
 ```
 
-On start, the node and the API update their data. Some of these updates can't be undone: to go back to
+On start, stacks-core and the API update their data. Some of these updates can't be undone: to go back to
 an older version you need a backup or a snapshot. Some API releases migrate the database on their first
-start, which can take a while on mainnet. Keep the signer and node versions the same.
+start, which can take a while on mainnet. Keep the signer and stacks-core versions the same.
+`sbd update` refuses to go back to an older version unless you add `--allow-downgrade`, and so do
+`sbd start` and `sbd restart` when `.env` was set back below what runs: an older stacks-core may not
+start on data a newer one migrated (4.1.0 after 4.1.1 loops on "Parse error").
 
 Read the release notes before upgrading. Some stacks-core releases are **hard forks**: they must be
-installed before a given block, or the node forks away from the network (stacks-core 4.1.0, for
+installed before a given block, or stacks-core forks away from the network (stacks-core 4.1.0, for
 example). To see when a new release is out, run `sbd ui` with `SBD_UI_CHECK_RELEASES=1`.
 
-## One service
+## One service, or several
 
 To update just the API or the signer, and leave the rest running:
 
@@ -45,9 +49,19 @@ docker compose up -d --no-deps --force-recreate stacks-blockchain-api
 # sbd: sbd update stacks-blockchain-api --version <version>
 ```
 
-While the API restarts, the node waits, then catches up. `sbd update` works on a running service:
+While the API restarts, stacks-core waits, then catches up. `sbd update` works on a running service:
 `stacks-blockchain`, `stacks-blockchain-api`, `stacks-signer` or `proxy` (or `node`, `api`, `signer`).
-It won't update the signer past the node's version: update the node first.
+It won't update the signer past stacks-core's version: update stacks-core first, or both together. When
+the signer isn't running, updating stacks-core sets the signer's version to match, so it starts in step
+when you turn it on.
+
+Several services in one go restart together, so stacks-core restarts once:
+`sbd update node=4.1.1 signer=4.1.1 api=9.11.0`. Before replacing anything, `sbd update` checks the
+config with the new stacks-core and signer; if a check fails, the old versions keep running.
+
+In `sbd ui`, `u` does the same: it offers the newest of the version this repo pins and, with
+`SBD_UI_CHECK_RELEASES=1`, the latest release, and `a` updates them all at once. It asks first and links
+the release notes: read them, some releases are hard forks.
 
 ## A new postgres major
 
@@ -90,7 +104,7 @@ git pull
 
 It:
 
-- stops the old stack, the node first;
+- stops the old stack, stacks-core first;
 - adds `COMPOSE_PROFILES` to `.env`, and lists the old settings you can delete;
 - keeps the API and RPC ports open to other machines, as before (`API_BIND_ADDR` / `RPC_BIND_ADDR=0.0.0.0`).
   New installs keep them on this host only;
@@ -101,7 +115,7 @@ It:
 Without `sbd`:
 
 ```bash
-docker stop -t 1200 stacks-blockchain       # the node first, with time to stop cleanly
+docker stop -t 1200 stacks-blockchain       # stacks-core first, with time to stop cleanly
 docker compose -p compose-files down
 # add COMPOSE_PROFILES=node,api to .env, and API_BIND_ADDR=0.0.0.0 and RPC_BIND_ADDR=0.0.0.0 to keep the ports open
 docker compose run --rm config suggest --apply

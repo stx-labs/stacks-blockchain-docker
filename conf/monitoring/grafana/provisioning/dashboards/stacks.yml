@@ -8,3 +8,12 @@ providers:
     allowUiUpdates: false
     options:
       path: /var/lib/grafana/dashboards
+  ## Your own dashboards: JSON files in conf/monitoring/grafana/dashboards-local (ignored by git), shown
+  ## in a Local folder. The files are the source, so they're read-only in Grafana too
+  - name: local
+    folder: Local
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards-local

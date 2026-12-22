@@ -149,25 +149,32 @@ func names(cs []Container) string {
 // startPlan selects the network and services (persisted in .env) and starts them.
 // startSelection is the network and profiles a start asks for: .env's, changed by the options.
 func startSelection(c *Ctx, args []string) (string, []string, error) {
+	net, sel, _, err := startOptions(c, args)
+	return net, sel, err
+}
+
+// startOptions also says whether --allow-downgrade was given.
+func startOptions(c *Ctx, args []string) (string, []string, bool, error) {
 	fs := flag.NewFlagSet("start", flag.ContinueOnError)
 	network := fs.String("network", "", "")
+	allowDowngrade := fs.Bool("allow-downgrade", false, "")
 	var with, without, profiles listFlag
 	fs.Var(&with, "with", "")
 	fs.Var(&without, "without", "")
 	fs.Var(&profiles, "profiles", "")
 	pos, err := parseFlags(fs, args)
 	if err != nil {
-		return "", nil, err
+		return "", nil, false, err
 	}
 	if len(pos) > 0 {
-		return "", nil, usagef("start: unexpected argument %q", pos[0])
+		return "", nil, false, usagef("start: unexpected argument %q", pos[0])
 	}
 	net := c.Value("NETWORK")
 	if *network != "" {
 		net = strings.ToLower(*network)
 	}
 	if err := checkNetwork(net); err != nil {
-		return "", nil, err
+		return "", nil, false, err
 	}
 	sel := List(c.Value("COMPOSE_PROFILES"))
 	if len(profiles) > 0 {
@@ -180,15 +187,27 @@ func startSelection(c *Ctx, args []string) (string, []string, error) {
 	}
 	sel = slices.DeleteFunc(sel, func(s string) bool { return slices.Contains(without, s) })
 	if err := checkProfiles(sel); err != nil {
-		return "", nil, err
+		return "", nil, false, err
 	}
-	return net, sel, nil
+	return net, sel, *allowDowngrade, nil
 }
 
 func startPlan(c *Ctx, args []string) (Plan, error) {
-	net, sel, err := startSelection(c, args)
+	net, sel, allowDowngrade, err := startOptions(c, args)
 	if err != nil {
 		return nil, err
+	}
+	// `up` recreates a service with whatever .env pins, also an older version than it runs
+	if up, err := running(c.Docker); err == nil && !allowDowngrade {
+		if d := pinDowngrades(c.Env, up); len(d) > 0 {
+			var parts, fixes []string
+			for _, x := range d {
+				parts = append(parts, x.String())
+				fixes = append(fixes, x.key+"="+x.have)
+			}
+			return nil, usagef("%s: %s. Put it back (sbd env set %s), or add --allow-downgrade",
+				strings.Join(parts, "; "), downgradeRisk, strings.Join(fixes, " "))
+		}
 	}
 	var p Plan
 	if c.Env == nil {
@@ -222,7 +241,9 @@ func startPlan(c *Ctx, args []string) (Plan, error) {
 var addLive = []string{"proxy", "monitoring"}
 
 // startGuard lets sbd start add proxy or monitoring to a running stack (owner, 2026-12-14): `up -d`
-// starts the new services and leaves the rest running. Anything else on a running stack is refused.
+// starts the new services and leaves the rest running. With the same profiles it applies what an
+// update changed (owner, 2026-12-22): `up -d` recreates only the services whose definition changed,
+// the ones sbd ui lists as "started from an older configuration". Anything else is refused.
 func startGuard(c *Ctx, args []string) error {
 	up, err := running(c.Docker)
 	if err != nil || len(up) == 0 {
@@ -250,7 +271,7 @@ func startGuard(c *Ctx, args []string) error {
 	case len(removed) > 0:
 		return fmt.Errorf("already running (%s): to remove %s, sbd restart with the new options", names(up), strings.Join(removed, ", "))
 	case len(added) == 0:
-		return fmt.Errorf("already running (%s): nothing to add", names(up))
+		return nil
 	}
 	for _, p := range added {
 		if !slices.Contains(addLive, p) {
@@ -429,10 +450,10 @@ func envSetPlan(c *Ctx, args []string) (Plan, error) {
 // Commands is the CLI. Every one that changes something is a Plan of documented compose commands
 // (docs/usage.md, checked by TestPlansAreDocumented).
 var Commands = []*Command{
-	{Name: "start", Aliases: []string{"up"}, Usage: "start [--network mainnet|testnet] [--with svc,...] [--without svc,...] [--profiles svc,...]",
+	{Name: "start", Aliases: []string{"up"}, Usage: "start [--network mainnet|testnet] [--with svc,...] [--without svc,...] [--profiles svc,...] [--allow-downgrade]",
 		Help: "Start the services in COMPOSE_PROFILES (the options update NETWORK/COMPOSE_PROFILES in .env first)",
 		Plan: startPlan, Guard: startGuard},
-	{Name: "stop", Aliases: []string{"down"}, Usage: "stop", Help: "Stop everything gracefully (node first, up to STACKS_SHUTDOWN_TIMEOUT)",
+	{Name: "stop", Aliases: []string{"down"}, Usage: "stop", Help: "Stop everything gracefully (stacks-core first, up to STACKS_SHUTDOWN_TIMEOUT)",
 		Plan: noArgs("stop", Plan{stopStep})},
 	{Name: "restart", Usage: "restart [start options]", Help: "Stop, then start (accepts the start options)",
 		Plan: func(c *Ctx, args []string) (Plan, error) {

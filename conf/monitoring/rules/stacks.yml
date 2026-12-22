@@ -9,7 +9,7 @@ groups:
         expr: max(stacks_node_stacks_tip_height)
       - record: stacks:api_tip_height
         expr: max(stacks_block_height)
-      ## Blocks the API is behind the node (the "API stuck / missing parent block" case)
+      ## Blocks the API is behind stacks-core (the "API stuck / missing parent block" case)
       - record: stacks:api_lag
         expr: stacks:node_tip_height - stacks:api_tip_height
       - record: stacks:signer_lag
@@ -17,16 +17,16 @@ groups:
 
   - name: stacks-alerts
     rules:
-      ## The node serves no metrics during its initial Bitcoin header sync (minutes; longer on testnet), hence 15m
+      ## stacks-core serves no metrics during its initial Bitcoin header sync (minutes; longer on testnet), hence 15m
       - alert: StacksTargetDown
         expr: up == 0
         for: 15m
         labels: {severity: warning}
         annotations:
           summary: "{{ $labels.job }} metrics unreachable"
-          description: "Prometheus can't scrape {{ $labels.instance }} ({{ $labels.job }}). On a fresh node this is normal during the initial Bitcoin header sync."
+          description: "Prometheus can't scrape {{ $labels.instance }} ({{ $labels.job }}). On a fresh install this is normal during the initial Bitcoin header sync."
 
-      ## Gated on outbound peers: right after RPC comes up the node has none for a few minutes.
+      ## Gated on outbound peers: right after RPC comes up stacks-core has none for a few minutes.
       ## 10 min (owner, 2026-11-13): Nakamoto blocks come every few seconds and a tenure change pauses the whole
       ## network for about 5 min; the mainnet soak's node-side stalls were 4-25 min, which 30 min caught once in 31
       - alert: StacksTipStalled
@@ -35,7 +35,7 @@ groups:
         labels: {severity: critical}
         annotations:
           summary: "Stacks tip hasn't advanced for 10 minutes"
-          description: "No new Stacks block in 10 minutes although the node has peers. Either the node can't get a block it is missing from its peers, or a blocked event observer (API or signer down) is stalling it."
+          description: "No new Stacks block in 10 minutes although stacks-core has peers. Either stacks-core can't get a block it is missing from its peers, or a blocked event observer (API or signer down) is stalling it."
 
       ## Bitcoin blocks come every 10 min on average but gaps of 60-90 min are routine (the mainnet soak saw
       ## 92 min within 2 days), and 2 h+ a few times a year, hence 2 h plus 30 min. A node that is still
@@ -48,14 +48,14 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "Burn (Bitcoin) height hasn't advanced for 2.5 hours"
-          description: "No change in the node's burn height for 2.5 hours. Check the Bitcoin peer (BTC_HOST) and the node's log; a node still catching up from a snapshot also holds its burn height while it processes Stacks blocks."
+          description: "No change in stacks-core's burn height for 2.5 hours. Check the Bitcoin peer (BTC_HOST) and stacks-core's log; a node still catching up from a snapshot also holds its burn height while it processes Stacks blocks."
 
       - alert: StacksNoPeers
         expr: stacks_node_neighbors_outbound == 0
         for: 15m
         labels: {severity: warning}
         annotations:
-          summary: "Stacks node has no outbound peers"
+          summary: "stacks-core has no outbound peers"
           description: "No outbound P2P neighbors for 15 minutes: check the bootstrap node and outbound connectivity on the P2P port."
 
       - alert: StacksApiBehindNode
@@ -63,16 +63,16 @@ groups:
         for: 10m
         labels: {severity: warning}
         annotations:
-          summary: "API is {{ $value }} blocks behind the node"
-          description: "The API isn't keeping up with the node's events. Check the API and postgres logs."
+          summary: "API is {{ $value }} blocks behind stacks-core"
+          description: "The API isn't keeping up with stacks-core's events. Check the API and postgres logs."
 
-      ## The signer's view of the node height moves in batches during a fast sync; 15m rides those out
+      ## The signer's view of stacks-core's height moves in batches during a fast sync; 15m rides those out
       - alert: StacksSignerBehindNode
         expr: stacks:signer_lag > 5
         for: 15m
         labels: {severity: warning}
         annotations:
-          summary: "Signer is {{ $value }} blocks behind the node"
+          summary: "Signer is {{ $value }} blocks behind stacks-core"
 
       - alert: StacksSignerRejecting
         expr: |

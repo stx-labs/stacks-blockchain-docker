@@ -8,7 +8,7 @@ blocked.
 
 ## Host
 
-| | Testnet | Mainnet, node only | Mainnet, node and API |
+| | Testnet | Mainnet, stacks-core only | Mainnet, stacks-core and API |
 |---|---|---|---|
 | Memory for Docker | 4 GB | 4 GB | 8 GB or more |
 | CPUs | 2 | 2 | 4 or more |
@@ -33,15 +33,15 @@ starting from block 666,050.
 
 ## Behind a NAT
 
-Behind a NAT, the node connects out to other nodes, but they can't connect in. That works without any
-setup, but the node depends only on the peers it found, so occasionally it can fall behind for a few
+Behind a NAT, stacks-core connects out to other nodes, but they can't connect in. That works without any
+setup, but stacks-core depends only on the peers it found, so occasionally it can fall behind for a few
 minutes. Allowing connections in on the P2P port (20444) gives it more peers.
 
 To let other nodes connect in:
 
 1. Forward TCP port 20444 (`STACKS_CORE_P2P_PORT`) on your router to this host.
 2. Set `STACKS_P2P_ADDRESS` in `.env` to the address they should use, e.g. `<your public IP>:20444`.
-3. Delete the node's list of peers, which still has the old address, then start again. The node
+3. Delete stacks-core's list of peers, which still has the old address, then start again. stacks-core
    rebuilds it in a few seconds:
    ```bash
    sbd stop

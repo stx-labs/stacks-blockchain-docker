@@ -4,7 +4,7 @@ rule_files:
   - ../../conf/monitoring/rules/stacks.yml
 evaluation_interval: 1m
 tests:
-  ## Tip frozen while the node has peers: fires after 5m of no change + 5m
+  ## Tip frozen while stacks-core has peers: fires after 5m of no change + 5m
   - interval: 1m
     input_series:
       - series: 'stacks_node_stacks_tip_height{job="stacks-node"}'
@@ -21,7 +21,7 @@ tests:
           - exp_labels: {severity: critical, job: stacks-node}
             exp_annotations:
               summary: "Stacks tip hasn't advanced for 10 minutes"
-              description: "No new Stacks block in 10 minutes although the node has peers. Either the node can't get a block it is missing from its peers, or a blocked event observer (API or signer down) is stalling it."
+              description: "No new Stacks block in 10 minutes although stacks-core has peers. Either stacks-core can't get a block it is missing from its peers, or a blocked event observer (API or signer down) is stalling it."
 
   ## A network-wide pause at a tenure change (6 min on the mainnet soak, 2026-11-13) must not fire
   - interval: 1m
@@ -73,8 +73,8 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning}
             exp_annotations:
-              summary: "API is 20 blocks behind the node"
-              description: "The API isn't keeping up with the node's events. Check the API and postgres logs."
+              summary: "API is 20 blocks behind stacks-core"
+              description: "The API isn't keeping up with stacks-core's events. Check the API and postgres logs."
 
   ## A down target alerts only after the 15m header-sync grace
   - interval: 1m
@@ -91,7 +91,7 @@ tests:
           - exp_labels: {severity: warning, job: stacks-signer, instance: "stacks-signer:9154"}
             exp_annotations:
               summary: "stacks-signer metrics unreachable"
-              description: "Prometheus can't scrape stacks-signer:9154 (stacks-signer). On a fresh node this is normal during the initial Bitcoin header sync."
+              description: "Prometheus can't scrape stacks-signer:9154 (stacks-signer). On a fresh install this is normal during the initial Bitcoin header sync."
 
   ## Burn height: a fresh series (restart) stays quiet without 2 h of history; a routine 90-min Bitcoin
   ## gap stays quiet; 2.5 h without a change fires
@@ -112,4 +112,4 @@ tests:
           - exp_labels: {severity: warning, job: stacks-node, instance: "stacks-blockchain:9153"}
             exp_annotations:
               summary: "Burn (Bitcoin) height hasn't advanced for 2.5 hours"
-              description: "No change in the node's burn height for 2.5 hours. Check the Bitcoin peer (BTC_HOST) and the node's log; a node still catching up from a snapshot also holds its burn height while it processes Stacks blocks."
+              description: "No change in stacks-core's burn height for 2.5 hours. Check the Bitcoin peer (BTC_HOST) and stacks-core's log; a node still catching up from a snapshot also holds its burn height while it processes Stacks blocks."

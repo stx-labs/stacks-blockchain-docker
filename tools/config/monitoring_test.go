@@ -43,7 +43,7 @@ func TestScrapePortsFollowEnv(t *testing.T) {
 	kv["NODE_METRICS_PORT"], kv["SIGNER_METRICS_PORT"] = "19153", "19154"
 	s, _ := SettingsFromEnv(env(kv))
 	out := string(RenderPrometheus(s))
-	for _, want := range []string{`"stacks-blockchain:19153"`, `"stacks-signer:19154"`, "network: testnet", "/etc/prometheus/rules/*.yml"} {
+	for _, want := range []string{`"stacks-blockchain:19153"`, `"stacks-signer:19154"`, "network: testnet", "/etc/prometheus/rules/*.yml", "/etc/prometheus/rules-local/*.yml"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("prometheus.yml lacks %s:\n%s", want, out)
 		}

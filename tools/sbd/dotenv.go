@@ -86,6 +86,22 @@ func (e *Env) Set(key, value string) bool {
 	return true
 }
 
+// Rename renames key's assignments to newKey in place, keeping their values and comments around them.
+// Nothing changes when newKey is already set, so a value someone set under the new name wins.
+func (e *Env) Rename(key, newKey string) bool {
+	if _, ok := e.Get(newKey); ok {
+		return false
+	}
+	changed := false
+	for i, l := range e.lines {
+		if m := envLineRe.FindStringSubmatch(l); m != nil && m[1] == key {
+			e.lines[i] = newKey + "=" + m[2]
+			changed = true
+		}
+	}
+	return changed
+}
+
 // Save writes the file. With backup, it first copies the current file to .env.save; a command that
 // makes several edits backs up once, so .env.save is the state before it.
 func (e *Env) Save(backup bool) error {

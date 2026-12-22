@@ -30,11 +30,16 @@ type fakeDocker struct {
 	inspect string // docker inspect output (any containers)
 	legacy  string // docker ps -q output for the old layout's project
 	exit    int
+	failOn  string // a Run whose command contains this exits 1
+	hash    string // docker compose config --hash config output
 	ran     []string
 }
 
 func (f *fakeDocker) Run(args []string, _ io.Writer) (int, error) {
 	f.ran = append(f.ran, strings.Join(args, " "))
+	if f.failOn != "" && strings.Contains(strings.Join(args, " "), f.failOn) {
+		return 1, nil
+	}
 	return f.exit, nil
 }
 
@@ -51,6 +56,8 @@ func (f *fakeDocker) Output(args []string) ([]byte, error) {
 		return []byte(`{"ServerVersion":"28.0.0","OperatingSystem":"Debian","Architecture":"x86_64","MemTotal":68719476736,"NCPU":20}`), nil
 	case "compose --profile * config --format json":
 		return []byte(f.config), nil
+	case "compose config --hash config":
+		return []byte(f.hash), nil
 	}
 	if args[0] == "inspect" {
 		return []byte(f.inspect), nil
@@ -488,7 +495,7 @@ func TestMigrateAddsNewSettings(t *testing.T) {
 func TestMigrateStopsTheOldStack(t *testing.T) {
 	dir := project(t, "NETWORK=testnet\nSTACKS_SHUTDOWN_TIMEOUT=900\n")
 	_, out, _ := sbd(t, dir, &fakeDocker{legacy: "abc123\ndef456\n"}, "plan", "migrate")
-	want := "# the old layout's stack (project compose-files) is running: stopping it, the node first\n" +
+	want := "# the old layout's stack (project compose-files) is running: stopping it, stacks-core first\n" +
 		"docker stop -t 900 stacks-blockchain\ndocker compose -p compose-files down\n"
 	if !strings.HasPrefix(out, want) {
 		t.Errorf("plan:\n%s", out)
@@ -584,7 +591,7 @@ func TestStartAddsToARunningStack(t *testing.T) {
 		{[]string{"start", "--with", "proxy,monitoring"}, 0, ""},
 		{[]string{"start", "--with", "signer"}, 1, "adding signer changes stacks-core's config, so it needs a restart: sbd restart --with signer"},
 		{[]string{"start", "--network", "testnet"}, 1, "already running on mainnet: sbd stop, then sbd start --network testnet"},
-		{[]string{"start"}, 1, "nothing to add"},
+		{[]string{"start"}, 0, ""}, // the same profiles: up -d applies what changed
 	} {
 		os.WriteFile(filepath.Join(dir, ".env"), []byte(sampleEnv+"GRAFANA_ADMIN_PASSWORD=set\nSIGNER_PRIVATE_KEY="+strings.Repeat("ab", 32)+"\n"), 0o600)
 		d := &fakeDocker{ps: runningPS}
@@ -603,5 +610,60 @@ func TestStartAddsToARunningStack(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, ".env"), []byte(strings.Replace(sampleEnv, "COMPOSE_PROFILES=node,api", "COMPOSE_PROFILES=node,api,proxy", 1)), 0o600)
 	if code, _, errOut := sbd(t, dir, &fakeDocker{ps: runningPS}, "start", "--without", "proxy"); code != 1 || !strings.Contains(errOut, "to remove proxy, sbd restart") {
 		t.Errorf("remove: exit %d %q", code, errOut)
+	}
+}
+
+// sbd migrate renames the stacks-core pin's older name, and doesn't then add the new name as a
+// commented-out setting (owner, 2026-12-22)
+func TestMigrateRenamesTheOldCorePin(t *testing.T) {
+	sample := "NETWORK=mainnet\nCOMPOSE_PROFILES=node,api\n## Versions\nSTACKS_CORE_VERSION=4.1.0\n"
+	dir := project(t, "NETWORK=mainnet\nCOMPOSE_PROFILES=node,api\nSTACKS_BLOCKCHAIN_VERSION=4.0.7\n")
+	os.WriteFile(filepath.Join(dir, "sample.env"), []byte(sample), 0o644)
+	_, out, _ := sbd(t, dir, &fakeDocker{}, "plan", "migrate")
+	if !strings.Contains(out, "edit .env: rename STACKS_BLOCKCHAIN_VERSION to STACKS_CORE_VERSION\n") || strings.Contains(out, "append to .env") {
+		t.Errorf("plan:\n%s", out)
+	}
+	if code, _, errOut := sbd(t, dir, &fakeDocker{}, "migrate"); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, ".env")); string(b) != "NETWORK=mainnet\nCOMPOSE_PROFILES=node,api\nSTACKS_CORE_VERSION=4.0.7\n" {
+		t.Errorf(".env:\n%s", b)
+	}
+}
+
+// Rename keeps the value as written (quotes, inline comments) and its place; it never shadows a value
+// already set under the new name
+func TestEnvRename(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".env")
+	os.WriteFile(path, []byte("A=1\nOLD=\"4.0.7\" # pinned\nB=2\n"), 0o600)
+	e, _ := LoadEnv(path)
+	if !e.Rename("OLD", "NEW") {
+		t.Fatal("nothing renamed")
+	}
+	e.Save(false)
+	if b, _ := os.ReadFile(path); string(b) != "A=1\nNEW=\"4.0.7\" # pinned\nB=2\n" {
+		t.Errorf("got:\n%s", b)
+	}
+	os.WriteFile(path, []byte("OLD=1\nNEW=2\n"), 0o600)
+	e, _ = LoadEnv(path)
+	if e.Rename("OLD", "NEW") {
+		t.Error("renamed although NEW is set")
+	}
+}
+
+// sbd start and restart don't downgrade a running service whose pin was set back by hand
+func TestStartRefusesAPinDowngrade(t *testing.T) {
+	dir := project(t, sampleEnv+"STACKS_CORE_VERSION=4.1.0\n")
+	ps := `{"Service":"stacks-blockchain","Name":"stacks-blockchain","State":"running","Image":"ghcr.io/stacks-network/stacks-core:4.1.1"}`
+	for _, cmd := range []string{"start", "restart"} {
+		d := &fakeDocker{ps: ps}
+		code, _, errOut := sbd(t, dir, d, cmd)
+		if code != 2 || !strings.Contains(errOut, "stacks-core: .env pins 4.1.0, older than the running 4.1.1") ||
+			!strings.Contains(errOut, "sbd env set STACKS_CORE_VERSION=4.1.1") || len(d.ran) != 0 {
+			t.Errorf("%s: exit %d %q, ran %v", cmd, code, errOut, d.ran)
+		}
+	}
+	if code, _, errOut := sbd(t, dir, &fakeDocker{ps: ps}, "start", "--allow-downgrade"); code != 0 {
+		t.Errorf("allowed: exit %d %q", code, errOut)
 	}
 }

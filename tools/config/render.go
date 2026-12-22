@@ -162,7 +162,7 @@ func checkP2PAddress(a string) error {
 		return fmt.Errorf("STACKS_P2P_ADDRESS must be host:port with your public IP or a DNS name, e.g. node.example.com:20444, got %q", a)
 	}
 	if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
-		return fmt.Errorf("STACKS_P2P_ADDRESS=%q: peers can't reach %s; use this node's public address, or leave it empty behind NAT", a, host)
+		return fmt.Errorf("STACKS_P2P_ADDRESS=%q: peers can't reach %s; use this host's public address, or leave it empty behind NAT", a, host)
 	}
 	return nil
 }

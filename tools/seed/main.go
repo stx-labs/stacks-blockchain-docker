@@ -111,9 +111,10 @@ func runSeed(ctx context.Context, args []string, getenv func(string) string) err
 	if err != nil {
 		return refuse("POSTGRES_VERSION=%q is not a version", getenv("POSTGRES_VERSION"))
 	}
-	pins := Pins{Core: getenv("STACKS_BLOCKCHAIN_VERSION"), API: getenv("STACKS_BLOCKCHAIN_API_VERSION"), PG: pgMajor}
+	// STACKS_BLOCKCHAIN_VERSION: the pin's older name, still read
+	pins := Pins{Core: orDefault(getenv("STACKS_CORE_VERSION"), getenv("STACKS_BLOCKCHAIN_VERSION")), API: getenv("STACKS_BLOCKCHAIN_API_VERSION"), PG: pgMajor}
 	if pins.Core == "" || pins.API == "" {
-		return refuse("STACKS_BLOCKCHAIN_VERSION and STACKS_BLOCKCHAIN_API_VERSION must be set in .env")
+		return refuse("STACKS_CORE_VERSION and STACKS_BLOCKCHAIN_API_VERSION must be set in .env")
 	}
 	jobs, _ := strconv.Atoi(getenv("SEED_RESTORE_JOBS"))
 	if jobs <= 0 {

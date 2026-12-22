@@ -43,7 +43,7 @@ check() { # name, pin variable, latest release, image (without tag)
 		printf 'note    %-22s %s, release %s tagged but %s:%s not published yet\n' "${name}" "${pinned}" "${latest}" "${image}" "${latest}"
 	fi
 }
-check stacks-core STACKS_BLOCKCHAIN_VERSION "${core_latest}" ghcr.io/stacks-network/stacks-core
+check stacks-core STACKS_CORE_VERSION "${core_latest}" ghcr.io/stacks-network/stacks-core
 check stacks-signer STACKS_SIGNER_VERSION "${core_latest}" ghcr.io/stacks-network/stacks-signer
 check stacks-blockchain-api STACKS_BLOCKCHAIN_API_VERSION "${api_latest}" hirosystems/stacks-blockchain-api
 

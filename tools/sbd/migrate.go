@@ -36,7 +36,7 @@ func migratePlan(c *Ctx, args []string) (Plan, error) {
 	var p Plan
 	note := func(s string) { p = append(p, Step{Note: s}) }
 	if out, err := c.Docker.Output(legacyPSArgs); err == nil && len(bytes.TrimSpace(out)) > 0 {
-		note("the old layout's stack (project compose-files) is running: stopping it, the node first")
+		note("the old layout's stack (project compose-files) is running: stopping it, stacks-core first")
 		p = append(p, Step{Docker: []string{"stop", "-t", orDefault(c.Value("STACKS_SHUTDOWN_TIMEOUT"), "1200"), "stacks-blockchain"}},
 			compose("-p", "compose-files", "down"))
 	}
@@ -60,7 +60,7 @@ func migratePlan(c *Ctx, args []string) (Plan, error) {
 			}
 		}
 		if len(keep) > 0 {
-			note("the old layout published the API (3999) and the node RPC (20443) on every interface: keeping that. " +
+			note("the old layout published the API (3999) and stacks-core's RPC (20443) on every interface: keeping that. " +
 				"To serve them on this host only, set API_BIND_ADDR / RPC_BIND_ADDR to 127.0.0.1 (the default for new installs)")
 		}
 		if legacy != "" && signerWasOn(legacy) {
@@ -76,6 +76,14 @@ func migratePlan(c *Ctx, args []string) (Plan, error) {
 		}
 	}
 	if c.Env != nil {
+		// A pin under its older name (STACKS_BLOCKCHAIN_VERSION) gets its current one
+		for key, old := range legacyPins {
+			_, hasOld := c.Env.Get(old)
+			_, hasNew := c.Env.Get(key)
+			if hasOld && !hasNew {
+				p = append(p, Step{RenameKey: old, RenameTo: key})
+			}
+		}
 		if lines := newSettings(c, p); len(lines) > 0 {
 			p = append(p, Step{AppendEnv: lines})
 		}
@@ -125,7 +133,7 @@ func newSettings(c *Ctx, p Plan) []string {
 	}
 	planned := map[string]bool{}
 	for _, s := range p {
-		planned[s.SetKey] = true
+		planned[s.SetKey], planned[s.RenameTo] = true, true
 	}
 	var out, desc []string
 	descShown, afterKey := false, false
