@@ -16,7 +16,8 @@ REPO="$(cd -- "$(dirname "${0}")/.." >/dev/null 2>&1 ; pwd -P)"
 UPSTREAM="https://github.com/stacks-network/stacks-core"
 RAW="https://raw.githubusercontent.com/stacks-network/stacks-core"
 NETWORKS=(mainnet testnet)
-IMAGE="stacks-blockchain-docker-config:sync"
+# The Go image the config job is built with (tools/config/Dockerfile)
+GO_IMAGE="$(sed -n 's/^FROM \(golang:[^ ]*\).*/\1/p' "${REPO}/tools/config/Dockerfile" | head -1)"
 
 CHECK=false
 if [ "${1:-}" = "--check" ]; then
@@ -55,10 +56,12 @@ if ${changed} || [ ! -f "${TMP}/conf/upstream/SOURCE" ]; then
 fi
 SOURCE_SHA="$(sed -n 's/^commit=//p' "${TMP}/conf/upstream/SOURCE")"
 
-# Generate the samples with the config tool (built from this repo; its build runs the unit tests)
-docker build -q -f "${REPO}/tools/config/Dockerfile" -t "${IMAGE}" "${REPO}" >/dev/null
+# Generate the samples with the config tool, run from source: building its image would run the unit
+# tests, one of which checks that the samples are generated, so a changed Config.deployment.toml could
+# never be synced (owner, 2026-12-22). The tests run in CI and in every image build.
 for net in "${NETWORKS[@]}"; do
-	docker run --rm -v "${TMP}/conf:/conf" "${IMAGE}" template \
+	docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e CGO_ENABLED=0 -e GOFLAGS=-mod=readonly \
+		-v "${REPO}/tools/config:/src:ro" -v "${TMP}/conf:/conf" -w /src "${GO_IMAGE}" go run . template \
 		-upstream "/conf/upstream/${net}-follower-conf.toml" \
 		-deployment "/conf/${net}/Config.deployment.toml" \
 		-source "stacks-core@${SOURCE_SHA} sample/conf/${net}-follower-conf.toml" \

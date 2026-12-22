@@ -132,6 +132,6 @@ func (m *uiModel) driftProblems(add func(lv int, format string, a ...any)) {
 		}
 	}
 	if settings {
-		add(lvWarn, "stacks-core's settings changed since it started: sbd update node restarts just stacks-core to load them")
+		add(lvWarn, "stacks-core's settings changed since it started: sbd restart node restarts just stacks-core to load them")
 	}
 }

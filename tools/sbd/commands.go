@@ -455,8 +455,12 @@ var Commands = []*Command{
 		Plan: startPlan, Guard: startGuard},
 	{Name: "stop", Aliases: []string{"down"}, Usage: "stop", Help: "Stop everything gracefully (stacks-core first, up to STACKS_SHUTDOWN_TIMEOUT)",
 		Plan: noArgs("stop", Plan{stopStep})},
-	{Name: "restart", Usage: "restart [start options]", Help: "Stop, then start (accepts the start options)",
+	{Name: "restart", Usage: "restart [start options] | restart <service>... [--allow-downgrade]",
+		Help: "Stop, then start (accepts the start options); with services, recreate just those (stacks-core still stops cleanly)",
 		Plan: func(c *Ctx, args []string) (Plan, error) {
+			if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+				return restartServicesPlan(c, args)
+			}
 			p, err := startPlan(c, args)
 			if err != nil {
 				return nil, err

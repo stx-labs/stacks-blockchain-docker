@@ -30,6 +30,7 @@ It uses Go 1.27 or newer if you have it, and Docker otherwise.
 | Change network, add the signer, or remove a service | edit `NETWORK`, `COMPOSE_PROFILES`, then `docker compose --profile '*' down` and `docker compose up -d` | `sbd restart --network testnet --with signer` |
 | Stop (stacks-core first) | `docker compose --profile '*' down` | `sbd stop` |
 | Restart | `docker compose --profile '*' down`, then `docker compose up -d` | `sbd restart` |
+| Restart one service (e.g. after a config change) | `docker compose up -d --no-deps --force-recreate stacks-blockchain` | `sbd restart node` |
 | Status | `docker compose --profile '*' ps --all` | `sbd status` |
 | Follow the logs | `docker compose logs -f --tail 100` | `sbd logs` |
 | One service's logs | `docker compose logs -f --tail 100 <service>` | `sbd logs <service>` |

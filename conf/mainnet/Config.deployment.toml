@@ -7,7 +7,9 @@ working_dir = "/root/stacks-blockchain/data"
 rpc_bind = "0.0.0.0:20443"
 p2p_bind = "0.0.0.0:20444"
 prometheus_bind = "0.0.0.0:9153"
-bootstrap_node = "02196f005965cebe6ddc3901b7b1cc1aa7a88f305bb8c5893456b8f9a605923893@seed.mainnet.hiro.so:20444"
+## No bootstrap_node: on mainnet, stacks-core then uses its four default seeds (seed.mainnet.hiro.so and
+## cet, sgt, est.stacksnodes.org); setting it replaces all four (owner, 2026-12-22). Your own seeds go in
+## Config.overrides.toml
 
 [burnchain]
 chain = "bitcoin"
