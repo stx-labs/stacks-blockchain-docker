@@ -77,10 +77,9 @@ services (signer, proxy, monitoring), plus `sbd`, an optional helper CLI.
 - The description says what changed, why, and how it was tested: which networks and profiles, plain
   Compose or `sbd`, a fresh install or an upgrade.
 - Update `sample.env`, `docs/config.md` and the other docs in the same PR as the change.
-- Add an entry to `CHANGELOG.md` in the same PR for anything a user notices when updating: a setting,
-  command or default that changes or goes away, an image version, a data or database migration. Date it
-  by the merge, newest first, and mark what users must do with **Action required**. Internal changes
-  (CI, tests, refactors) don't need one.
+- The history of changes is the merged pull requests, so the title says what changed for users. If users
+  must do something after updating (a hard-fork deadline, a setting to migrate, a migration that can't
+  be undone), say so in the description and in `docs/upgrade.md`.
 - CI must pass. Don't add workflows that push commits, create branches or open pull requests, or make external calls e.g. (`curl -s <domain> | bash`)
 - When fixing an issue, link the issue in the PR description.
 
